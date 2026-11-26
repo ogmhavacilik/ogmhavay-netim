@@ -694,17 +694,21 @@ function doPost(e) {
       Object.keys(mapping).forEach(function(key) {
         rawData[key] = sheet.getRange(mapping[key]).getDisplayValues();
       });
+
+      var isAT802Sheet = params.aircraftType === 'AT-802' || params.fetchTechnicalDetails || (sheet.getName().toUpperCase().indexOf('GÜNLÜK DURUM') !== -1);
+      var at802Headers = isAT802Sheet ? resolveAT802HeadersGS(sheet) : null;
+      var at802Rows = isAT802Sheet ? sheet.getRange("A3:AO18").getDisplayValues() : null;
       
       var numRows = rawData.kuyrukNo.length;
       var inventoryResults = [];
 
       // AT-802 için Geliş Tarihi lookup tablosunu çek
       var lookupData = null;
-      if (params.aircraftType === 'AT-802') {
+      if (isAT802Sheet) {
         try {
           lookupData = {
-            keys: sheet.getRange("T24:T41").getDisplayValues(),
-            vals: sheet.getRange("U24:V41").getDisplayValues()
+            keys: sheet.getRange("S24:S45").getDisplayValues(),
+            vals: sheet.getRange("T24:U45").getDisplayValues()
           };
         } catch (e) {}
       }
@@ -715,6 +719,19 @@ function doPost(e) {
           var rowVals = rawData[key][i];
           item[key] = rowVals.length === 1 ? rowVals[0] : rowVals;
         });
+
+        if (isAT802Sheet && at802Headers && at802Rows && at802Rows[i]) {
+          var hRow = at802Rows[i];
+          if (hRow[at802Headers.kNo]) item.kuyrukNo = hRow[at802Headers.kNo];
+          item.durum = hRow[at802Headers.durum];
+          item.durumAyrintisi = hRow[at802Headers.detail];
+          item.konum = hRow[at802Headers.loc];
+          item.govdeUcusSaati = hRow[at802Headers.gHour];
+          item.aciklama = hRow[at802Headers.desc];
+          item.bakimTakvimTarih = hRow[at802Headers.yillikBakim];
+          item.frdsTestDateMain = hRow[at802Headers.aylikBakim];
+          item.faydaliSaat = at802Headers.fHourCols.map(function(colIdx) { return hRow[colIdx]; });
+        }
         
         if (item.kuyrukNo && String(item.kuyrukNo).trim() !== "") {
           // AT-802 için teknik detayları bireysel sayfalardan çek
@@ -732,6 +749,7 @@ function doPost(e) {
                 item.landings = techSheet.getRange("E11").getDisplayValue();
                 item.engineStarts = techSheet.getRange("F15").getDisplayValue();
                 item.engineFlights = techSheet.getRange("H15").getDisplayValue();
+                item.propeller = techSheet.getRange("B19").getDisplayValue();
                 
                 var frdsCell = "M10";
                 var motorCell = "J16:P16";
@@ -845,6 +863,7 @@ function doPost(e) {
         data.landings = techSheet.getRange("E11").getDisplayValue();
         data.starts = techSheet.getRange("F15").getDisplayValue();
         data.flights = techSheet.getRange("H15").getDisplayValue();
+        data.propeller = techSheet.getRange("B19").getDisplayValue();
         
         var frdsCell = "M10";
         var motorCell = "J16:P16";
@@ -1202,6 +1221,7 @@ function doPost(e) {
                            updates.landings !== undefined || 
                            updates.starts !== undefined || 
                            updates.flights !== undefined || 
+                           updates.propeller !== undefined || 
                            updates.frdsTest !== undefined || 
                            updates.motorCalisma !== undefined;
 
@@ -1218,6 +1238,7 @@ function doPost(e) {
           if (updates.landings !== undefined) techSheet.getRange("E11").setValue(updates.landings);
           if (updates.starts !== undefined) techSheet.getRange("F15").setValue(updates.starts);
           if (updates.flights !== undefined) techSheet.getRange("H15").setValue(updates.flights);
+          if (updates.propeller !== undefined) techSheet.getRange("B19").setValue(updates.propeller);
           
           var frdsCell = "M10";
           var motorCell = "J16";
@@ -1334,6 +1355,7 @@ function doPost(e) {
       
       // Güncel veriyi tekrar oku (tüm satırı)
       var rowValues = sheet.getRange(rowIndex, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+      var rowRawValues = sheet.getRange(rowIndex, 1, 1, sheet.getLastColumn()).getValues()[0];
       
       // Mapping'den kolon harflerini index'e çevir
       var getColIdx = function(mapStr) {
@@ -1346,6 +1368,13 @@ function doPost(e) {
         return column - 1;
       };
 
+      var computedFaydali = rowValues[getColIdx(mapping.faydaliSaat)] || "";
+      if (isAT802) {
+        var atHeadersLog = resolveAT802HeadersGS(sheet);
+        var minAtFaydali = computeAT802MinFaydaliGS(rowValues, rowRawValues, atHeadersLog.fHourCols);
+        if (minAtFaydali !== null) computedFaydali = minAtFaydali;
+      }
+
       var aircraft = {
         kuyrukNo: rowValues[getColIdx(mapping.kuyrukNo)] || kuyrukNo,
         tip: params.aircraftType || "",
@@ -1354,7 +1383,7 @@ function doPost(e) {
         aciklama: rowValues[getColIdx(mapping.aciklama)] || "",
         konum: rowValues[getColIdx(mapping.konum)] || "",
         govdeUcusSaati: rowValues[getColIdx(mapping.govdeUcusSaati)] || "",
-        faydaliSaat: rowValues[getColIdx(mapping.faydaliSaat)] || "",
+        faydaliSaat: computedFaydali,
         assignedCode: updates.assignedCode || updates.analizKodu // Honor manual override from caller if present
       };
       
@@ -1712,7 +1741,7 @@ function syncFleetToLogs() {
 
   var platformConfigs = [
     { type: 'Bell-429', id: '1D83TF8K1QG30kBv2sCqnPCMYsdSbaJfcsw-E3S5A9VQ', range: 'A3:O8', map: {kNo:0, durum:12, detail:13, desc:14, loc:11, gHour:4, fHour:8} },
-    { type: 'AT-802', id: '1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4', sheet: 'GÜNLÜK DURUM', range: 'B3:AL16', map: {kNo:0, durum:1, detail:2, desc:36, loc:3, gHour:4, fHour:20} },
+    { type: 'AT-802', id: '1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4', sheet: 'GÜNLÜK DURUM', range: 'A3:AO18' },
     { type: 'T-70', id: '10Zsl_8A-7zx0lI-qCj5YDvVxMJlJsWI0TY7vetnkpsw', range: 'A4:S6', map: {kNo:0, durum:16, detail:17, desc:18, loc:15, gHour:4, fHour:13} },
     { type: 'B-360', id: '1KB2pplUH4H9CYlkHjkkC2uQfSCHy1G5rXSFzraKTLk0', range: 'A3:P10', map: {kNo:0, durum:13, detail:14, desc:15, loc:12, gHour:4, fHour:8} },
     { type: 'C-650', id: '1hlNZdkyBzVsj_zf-ES_CNfear0Ju80qAx6S1R-GKSyE', range: 'A3:P10', map: {kNo:0, durum:13, detail:14, desc:15, loc:12, gHour:4, fHour:8} }
@@ -1725,8 +1754,30 @@ function syncFleetToLogs() {
       var pSs = SpreadsheetApp.openById(config.id);
       var pSheet = config.sheet ? pSs.getSheetByName(config.sheet) : pSs.getSheets()[0];
       var values = pSheet.getRange(config.range).getDisplayValues();
+      var rawValues = config.type === 'AT-802' ? pSheet.getRange(config.range).getValues() : null;
+      var atHeaders = config.type === 'AT-802' ? resolveAT802HeadersGS(pSheet) : null;
       
-      values.forEach(function(row) {
+      values.forEach(function(row, rIdx) {
+        if (config.type === 'AT-802') {
+          var kNo = row[atHeaders.kNo];
+          if (kNo && kNo.trim() !== "") {
+            var faydaliVal = computeAT802MinFaydaliGS(row, rawValues[rIdx], atHeaders.fHourCols);
+            var item = {
+              kuyrukNo: kNo,
+              tip: config.type,
+              durum: row[atHeaders.durum],
+              durumAyrintisi: row[atHeaders.detail],
+              aciklama: row[atHeaders.desc],
+              konum: row[atHeaders.loc],
+              govdeUcusSaati: row[atHeaders.gHour],
+              faydaliSaat: faydaliVal !== null ? faydaliVal : ""
+            };
+            item.assignedCode = analyzeStatusGS(item);
+            fleetData.push(item);
+          }
+          return;
+        }
+
         var kNo = row[config.map.kNo];
         if (kNo && kNo.trim() !== "") {
           var item = {
@@ -2019,7 +2070,7 @@ function generateFormattedEnvanterExcel(ssId) {
       { type: 'C-650', id: '1hlNZdkyBzVsj_zf-ES_CNfear0Ju80qAx6S1R-GKSyE', range: 'A3:P20', map: {kNo:0, durum:13, detail:14, desc:15, loc:12, gHour:4, fHour:8} },
       { type: 'B-360', id: '1KB2pplUH4H9CYlkHjkkC2uQfSCHy1G5rXSFzraKTLk0', range: 'A3:P20', map: {kNo:0, durum:13, detail:14, desc:15, loc:12, gHour:4, fHour:8} },
       { type: 'Bell-429', id: '1D83TF8K1QG30kBv2sCqnPCMYsdSbaJfcsw-E3S5A9VQ', range: 'A3:O30', map: {kNo:0, durum:12, detail:13, desc:14, loc:11, gHour:4, fHour:8} },
-      { type: 'AT-802', id: '1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4', sheet: 'GÜNLÜK DURUM', range: 'B3:AL200', map: {kNo:0, durum:1, detail:2, desc:36, loc:3, gHour:4, fHourStart:20, fHourEnd:33} },
+      { type: 'AT-802', id: '1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4', sheet: 'GÜNLÜK DURUM', range: 'A3:AO18' },
       { type: 'T-70', id: '10Zsl_8A-7zx0lI-qCj5YDvVxMJlJsWI0TY7vetnkpsw', range: 'A4:S30', map: {kNo:0, durum:16, detail:17, desc:18, loc:15, gHour:4, fHour:13} }
     ];
 
@@ -2030,10 +2081,18 @@ function generateFormattedEnvanterExcel(ssId) {
         var pSheet = config.sheet ? pSs.getSheetByName(config.sheet) : pSs.getSheets()[0];
         var values = pSheet.getRange(config.range).getDisplayValues();
         var rawValues = pSheet.getRange(config.range).getValues();
+        var atHeaders = config.type === 'AT-802' ? resolveAT802HeadersGS(pSheet) : null;
         
         values.forEach(function(row, rIdx) {
-          var kNo = String(row[config.map.kNo] || "").trim();
-          var durum = String(row[config.map.durum] || "").trim();
+          var kNoCol = config.type === 'AT-802' ? atHeaders.kNo : config.map.kNo;
+          var durumCol = config.type === 'AT-802' ? atHeaders.durum : config.map.durum;
+          var detailCol = config.type === 'AT-802' ? atHeaders.detail : config.map.detail;
+          var descCol = config.type === 'AT-802' ? atHeaders.desc : config.map.desc;
+          var locCol = config.type === 'AT-802' ? atHeaders.loc : config.map.loc;
+          var gHourCol = config.type === 'AT-802' ? atHeaders.gHour : config.map.gHour;
+
+          var kNo = String(row[kNoCol] || "").trim();
+          var durum = String(row[durumCol] || "").trim();
           
           // Skip empty or placeholder rows
           if (kNo === "" || kNo.toUpperCase().indexOf("XX") !== -1) return;
@@ -2045,17 +2104,7 @@ function generateFormattedEnvanterExcel(ssId) {
           if (kNo && kNo.trim() !== "") {
             var faydaliSaat = null;
             if (config.type === 'AT-802') {
-              // Find min value in V3:AI16 range
-              var minVal = null;
-              for (var c = config.map.fHourStart; c <= config.map.fHourEnd; c++) {
-                var val = values[rIdx][c];
-                var parsed = parseSingleCellToHourGS(val, config.type);
-                if (parsed === null) parsed = parseSingleCellToHourGS(rawValues[rIdx][c], config.type);
-                if (parsed !== null) {
-                  if (minVal === null || parsed < minVal) minVal = parsed;
-                }
-              }
-              faydaliSaat = minVal;
+              faydaliSaat = computeAT802MinFaydaliGS(row, rawValues[rIdx], atHeaders.fHourCols);
             } else if (config.type === 'T-70') {
               // Find min value across columns L (11), N (13), and O (14)
               var minVal = null;
@@ -2080,11 +2129,11 @@ function generateFormattedEnvanterExcel(ssId) {
             var item = {
               kuyrukNo: kNo,
               tip: config.type,
-              durum: row[config.map.durum],
-              durumAyrintisi: row[config.map.detail],
-              aciklama: row[config.map.desc],
-              konum: row[config.map.loc],
-              govdeUcusSaati: row[config.map.gHour],
+              durum: row[durumCol],
+              durumAyrintisi: row[detailCol],
+              aciklama: row[descCol],
+              konum: row[locCol],
+              govdeUcusSaati: row[gHourCol],
               faydaliSaat: faydaliSaat
             };
             fleetData.push(item);
@@ -2287,8 +2336,68 @@ function generateFormattedEnvanterExcel(ssId) {
   }
 }
 
+function resolveAT802HeadersGS(sheet) {
+  var defaults = {
+    kNo: 1,
+    durum: 2,
+    detail: 3,
+    loc: 4,
+    gHour: 5,
+    desc: 38,
+    yillikBakim: 34,
+    aylikBakim: 12,
+    fHourCols: [21, 23, 25, 27, 29, 31, 33]
+  };
+  try {
+    var headerRow = sheet.getRange("A2:AO2").getDisplayValues()[0].map(function(h) {
+      return String(h || "").replace(/\s+/g, " ").trim().toLocaleUpperCase("tr-TR");
+    });
+    var findCol = function(predicate, fallback) {
+      for (var i = 0; i < headerRow.length; i++) {
+        if (predicate(headerRow[i], i)) return i;
+      }
+      return fallback;
+    };
+    var fHourCols = [];
+    for (var c = 1; c < headerRow.length; c++) {
+      if (headerRow[c] === "KALAN SAAT") {
+        var prev = headerRow[c - 1] || "";
+        if (!/\b(25|50)\s*SAATL[İI]K/.test(prev)) {
+          fHourCols.push(c);
+        }
+      }
+    }
+    return {
+      kNo: findCol(function(h) { return h.indexOf("KUYRUK") !== -1; }, defaults.kNo),
+      durum: findCol(function(h) { return h.indexOf("DURUM") !== -1 && h.indexOf("SEBEB") === -1 && h.indexOf("AYRINTI") === -1; }, defaults.durum),
+      detail: findCol(function(h) { return h.indexOf("SEBEB") !== -1 || h.indexOf("AYRINTI") !== -1; }, defaults.detail),
+      loc: findCol(function(h) { return h.indexOf("LOKASYON") !== -1 || h.indexOf("KONUM") !== -1; }, defaults.loc),
+      gHour: findCol(function(h) { return h.indexOf("GÖVDE") !== -1 || h.indexOf("GOVDE") !== -1; }, defaults.gHour),
+      desc: findCol(function(h) { return h.indexOf("AÇIKLAMA") !== -1 || h.indexOf("ACIKLAMA") !== -1; }, defaults.desc),
+      yillikBakim: findCol(function(h) { return h.indexOf("YILLIK BAKIM") !== -1 && h.indexOf("2 YILLIK") === -1; }, defaults.yillikBakim),
+      aylikBakim: findCol(function(h) { return h.indexOf("AYLIK") !== -1 && h.indexOf("3 AYLIK") === -1; }, defaults.aylikBakim),
+      fHourCols: fHourCols.length > 0 ? fHourCols : defaults.fHourCols
+    };
+  } catch (e) {
+    return defaults;
+  }
+}
+
+function computeAT802MinFaydaliGS(displayRow, rawRow, fHourCols) {
+  var minVal = null;
+  for (var i = 0; i < fHourCols.length; i++) {
+    var c = fHourCols[i];
+    var parsed = parseSingleCellToHourGS(displayRow ? displayRow[c] : null, 'AT-802');
+    if (parsed === null && rawRow) parsed = parseSingleCellToHourGS(rawRow[c], 'AT-802');
+    if (parsed !== null) {
+      if (minVal === null || parsed < minVal) minVal = parsed;
+    }
+  }
+  return minVal;
+}
+
 function parseSingleCellToHourGS(val, aircraftType) {
-  if (val === undefined || val === null || val === "" || val === "0" || val === "00:00") return null;
+  if (val === undefined || val === null || val === "" || val === "-" || val === "0" || val === "00:00" || String(val).toUpperCase() === "N/A") return null;
 
   if (val instanceof Date) {
     var base = new Date(Date.UTC(1899, 11, 30));
@@ -2304,17 +2413,26 @@ function parseSingleCellToHourGS(val, aircraftType) {
   }
 
   if (typeof val === 'string') {
-    var s = val.trim().replace(',', '.');
+    var s = val.trim();
+    if (s === "" || s === "-" || s === "0" || s === "00:00" || s.toUpperCase() === "N/A") return null;
+    if (s.indexOf('/') !== -1 || /^\d{1,4}[\/\.\-]\d{1,2}[\/\.\-]\d{2,4}(\s|$)/.test(s)) return null;
+
     if (s.indexOf(':') !== -1) {
       var parts = s.split(':').map(Number);
-      return (parts[0] || 0) + (parts[1] || 0) / 60;
+      if (parts.length >= 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+        return (parts[0] || 0) + (parts[1] || 0) / 60;
+      }
+      return null;
     }
-    var n = parseFloat(s);
+
+    var norm = s.replace(',', '.');
+    if (!/^-?\d+(\.\d+)?$/.test(norm)) return null;
+    var n = parseFloat(norm);
     if (!isNaN(n)) {
-      if (aircraftType === 'Bell-429' && s.indexOf('.') !== -1) {
-        var parts = s.split('.');
-        var h = parseInt(parts[0]) || 0;
-        var m = parseInt(parts[1]) || 0;
+      if (aircraftType === 'Bell-429' && norm.indexOf('.') !== -1) {
+        var bParts = norm.split('.');
+        var h = parseInt(bParts[0], 10) || 0;
+        var m = parseInt(bParts[1], 10) || 0;
         return h + m / 60;
       }
       return n;
@@ -2367,7 +2485,7 @@ function formatToHHMMGS(val, aircraftType) {
 function getAbbreviationGS(kuyrukNo) {
   var tail = String(kuyrukNo).trim().toUpperCase();
   if (['OR-2021', 'OR-2022', 'OR-2023', 'OR-2037'].includes(tail)) return ' (DA)';
-  if (['OR-2024', 'OR-2025', 'OR-2026', 'OR-2027', 'OR-2028', 'OR-2029', 'OR-2030', 'OR-2031'].includes(tail)) return ' (SA)';
+  if (['OR-2024', 'OR-2025', 'OR-2026', 'OR-2027', 'OR-2028', 'OR-2029', 'OR-2030', 'OR-2031', 'OR-2039', 'OR-2040'].includes(tail)) return ' (SA)';
   if (tail === 'OR-2036') return ' (DL)';
   if (tail === 'OR-2038') return ' (SL)';
   if (tail === 'OR-1020') return ' (H)';

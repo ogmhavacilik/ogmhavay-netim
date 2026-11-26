@@ -307,12 +307,9 @@ const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({ aircraft, act
                             <div className="flex justify-between items-center">
                               <span className="text-[10px] font-bold text-gray-500 uppercase leading-none">SONRAKİ FRDS TEST:</span>
                               <div className="flex flex-col items-end">
-                                <span className="text-sm font-black text-gray-800 tracking-tighter">{getAT802NextTestInfo(aircraft.frdsTestDate).nextDateStr}</span>
-                                {getAT802NextTestInfo(aircraft.frdsTestDate).daysRemaining !== null && (
-                                  <span className={`text-[10px] font-black uppercase ${getAT802ColorClass(getAT802NextTestInfo(aircraft.frdsTestDate).daysRemaining)}`}>
-                                    {getAT802NextTestInfo(aircraft.frdsTestDate).daysRemaining} GÜN KALDI
-                                  </span>
-                                )}
+                                <span className="text-sm font-black text-gray-800 tracking-tighter">
+                                  {aircraft.frdsTestDate && aircraft.frdsTestDate !== '-' ? aircraft.frdsTestDate : '-'}
+                                </span>
                               </div>
                             </div>
                             <div className="flex justify-between items-center">

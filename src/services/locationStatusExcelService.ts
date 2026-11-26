@@ -23,6 +23,7 @@ export interface LocationStatusExcelOptions {
   stats: LocationStatusStats;
   dateStr?: string;
   getSubLocationDetail?: (ac: Aircraft, loc: string) => string | null;
+  forPrint?: boolean;
 }
 
 // 12 Farklı Yumuşak/Pastel Satır Teması (Web arayüzüyle birebir eşleşen renkler)
@@ -47,7 +48,8 @@ export const generateLocationStatusExcelHtml = ({
   columnTotals,
   stats,
   dateStr = new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-  getSubLocationDetail
+  getSubLocationDetail,
+  forPrint = false
 }: LocationStatusExcelOptions): string => {
   const isHelicopter = (tip: string) => {
     const clean = tip.toUpperCase();
@@ -111,19 +113,68 @@ export const generateLocationStatusExcelHtml = ({
         ${aircraftTypes.map(tip => {
           const aircraftList = group.byType[tip] || [];
           return `
-            <td style="padding: 6px 4px; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1;">
+            <td style="padding: ${forPrint ? '4px 3px' : '6px 4px'}; text-align: center; vertical-align: middle; border: 1px solid #cbd5e1;">
               ${aircraftList.length === 0 ? `
                 <span style="color: #cbd5e1; font-size: 16px; font-weight: bold;">—</span>
+              ` : forPrint ? `
+                <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 3px;">
+                  ${aircraftList.map(ac => {
+                    const isFaal = ac.durum === Status.FAAL || ac.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ;
+                    const tipU = String(ac.durumTipi || '').toLocaleUpperCase('tr-TR');
+                    const ayrU = String(ac.durumAyrintisi || '').toLocaleUpperCase('tr-TR');
+                    const code = String(ac.assignedCode || '').toUpperCase();
+                    const isBakim = !isFaal && !(['A', 'PB', 'KK'].includes(code) || ayrU.includes('ARIZA') || ayrU.includes('PARÇA') || ayrU.includes('KAZA') || tipU === 'ARIZA') && (tipU.includes('BAKIM') || ayrU.includes('BAKIM') || ['B', 'BB', 'TBU', 'KM'].includes(code));
+                    const subDetail = getSubLocationDetail ? getSubLocationDetail(ac, group.location) : null;
+                    const cardBg = isFaal ? '#ffffff' : (isBakim ? '#fff7ed' : '#fef2f2');
+                    const cardBorder = isFaal ? '#6ee7b7' : (isBakim ? '#fb923c' : '#fca5a5');
+                    const dotColor = isFaal ? '#10b981' : (isBakim ? '#f97316' : '#ef4444');
+                    const tailColor = isFaal ? '#065f46' : (isBakim ? '#9a3412' : '#991b1b');
+                    const badgeBg = isBakim ? '#ffedd5' : '#fee2e2';
+                    const badgeBorder = isBakim ? '#fdba74' : '#fecaca';
+                    const badgeText = isBakim ? '#c2410c' : '#b91c1c';
+
+                    return `
+                      <div style="background-color: ${cardBg}; border: 1px solid ${cardBorder}; border-radius: 6px; padding: 3px 6px; text-align: center; min-width: 78px;">
+                        <div style="font-size: 10px; font-weight: 900; color: ${tailColor}; white-space: nowrap;">
+                          <span style="color: ${dotColor}; font-size: 10px; line-height: 1;">●</span>
+                          <span>${ac.kuyrukNo}</span>
+                        </div>
+                        ${ac.cagriKodu ? `
+                          <div style="font-size: 8.5px; font-weight: 700; color: #4b5563; line-height: 1.1; white-space: nowrap;">
+                            ${ac.cagriKodu}
+                          </div>
+                        ` : ''}
+                        ${subDetail ? `
+                          <div style="font-size: 7.5px; font-weight: 800; color: ${isFaal ? '#047857' : tailColor}; background-color: ${isFaal ? '#ecfdf5' : badgeBg}; border: 1px solid ${isFaal ? '#a7f3d0' : badgeBorder}; padding: 1px 3px; border-radius: 3px; margin-top: 1px; white-space: nowrap;">
+                            (${subDetail})
+                          </div>
+                        ` : ''}
+                        ${!isFaal ? `
+                          <div style="font-size: 7.5px; font-weight: 900; color: ${badgeText}; background-color: ${badgeBg}; border: 1px solid ${badgeBorder}; border-radius: 3px; padding: 1px 3px; margin-top: 1px; text-transform: uppercase; white-space: nowrap;">
+                            ${ac.durumTipi || 'BAKIMDA'}
+                          </div>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
               ` : `
                 <table style="margin: 0 auto; border-collapse: separate; border-spacing: 4px;">
                   <tr>
                     ${aircraftList.map(ac => {
                       const isFaal = ac.durum === Status.FAAL || ac.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ;
+                      const tipU = String(ac.durumTipi || '').toLocaleUpperCase('tr-TR');
+                      const ayrU = String(ac.durumAyrintisi || '').toLocaleUpperCase('tr-TR');
+                      const code = String(ac.assignedCode || '').toUpperCase();
+                      const isBakim = !isFaal && !(['A', 'PB', 'KK'].includes(code) || ayrU.includes('ARIZA') || ayrU.includes('PARÇA') || ayrU.includes('KAZA') || tipU === 'ARIZA') && (tipU.includes('BAKIM') || ayrU.includes('BAKIM') || ['B', 'BB', 'TBU', 'KM'].includes(code));
                       const subDetail = getSubLocationDetail ? getSubLocationDetail(ac, group.location) : null;
-                      const cardBg = isFaal ? '#ffffff' : '#fef2f2';
-                      const cardBorder = isFaal ? '#6ee7b7' : '#fca5a5';
-                      const dotColor = isFaal ? '#10b981' : '#ef4444';
-                      const tailColor = isFaal ? '#065f46' : '#991b1b';
+                      const cardBg = isFaal ? '#ffffff' : (isBakim ? '#fff7ed' : '#fef2f2');
+                      const cardBorder = isFaal ? '#6ee7b7' : (isBakim ? '#fb923c' : '#fca5a5');
+                      const dotColor = isFaal ? '#10b981' : (isBakim ? '#f97316' : '#ef4444');
+                      const tailColor = isFaal ? '#065f46' : (isBakim ? '#9a3412' : '#991b1b');
+                      const badgeBg = isBakim ? '#ffedd5' : '#fee2e2';
+                      const badgeBorder = isBakim ? '#fdba74' : '#fecaca';
+                      const badgeText = isBakim ? '#c2410c' : '#b91c1c';
 
                       return `
                         <td style="background-color: ${cardBg}; border: 1px solid ${cardBorder}; border-radius: 8px; padding: 5px 8px; text-align: center; vertical-align: middle; box-shadow: 0 1px 2px rgba(0,0,0,0.05); min-width: 96px;">
@@ -142,14 +193,14 @@ export const generateLocationStatusExcelHtml = ({
 
                           <!-- Alt Meydan / Konum Detayı -->
                           ${subDetail ? `
-                            <div style="font-size: 8.5px; font-weight: 800; color: ${isFaal ? '#047857' : '#991b1b'}; background-color: ${isFaal ? '#ecfdf5' : '#fee2e2'}; border: 1px solid ${isFaal ? '#a7f3d0' : '#fecaca'}; padding: 1px 4px; border-radius: 4px; margin-top: 2px; white-space: nowrap;">
+                            <div style="font-size: 8.5px; font-weight: 800; color: ${isFaal ? '#047857' : tailColor}; background-color: ${isFaal ? '#ecfdf5' : badgeBg}; border: 1px solid ${isFaal ? '#a7f3d0' : badgeBorder}; padding: 1px 4px; border-radius: 4px; margin-top: 2px; white-space: nowrap;">
                               (${subDetail})
                             </div>
                           ` : ''}
 
                           <!-- Gayri Faal Durum Etiketi -->
                           ${!isFaal ? `
-                            <div style="font-size: 8px; font-weight: 900; color: #b91c1c; background-color: #fee2e2; border-radius: 3px; padding: 1px 4px; margin-top: 2px; text-transform: uppercase; white-space: nowrap;">
+                            <div style="font-size: 8px; font-weight: 900; color: ${badgeText}; background-color: ${badgeBg}; border: 1px solid ${badgeBorder}; border-radius: 3px; padding: 1px 4px; margin-top: 2px; text-transform: uppercase; white-space: nowrap;">
                               ${ac.durumTipi || 'BAKIMDA'}
                             </div>
                           ` : ''}
@@ -235,13 +286,18 @@ export const generateLocationStatusExcelHtml = ({
                 <x:FitToPage/>
                 <x:Print>
                   <x:FitWidth>1</x:FitWidth>
-                  <x:FitHeight>100</x:FitHeight>
+                  <x:FitHeight>1</x:FitHeight>
                   <x:ValidPrinterInfo/>
                   <x:PaperSizeIndex>9</x:PaperSizeIndex>
-                  <x:Scale>85</x:Scale>
                   <x:HorizontalResolution>600</x:HorizontalResolution>
                   <x:VerticalResolution>600</x:VerticalResolution>
                 </x:Print>
+                <x:PageSetup>
+                  <x:Layout x:Orientation="Landscape"/>
+                  <x:Header x:Margin="0"/>
+                  <x:Footer x:Margin="0"/>
+                  <x:PageMargins x:Bottom="0" x:Left="0" x:Right="0" x:Top="0"/>
+                </x:PageSetup>
               </x:WorksheetOptions>
             </x:ExcelWorksheet>
           </x:ExcelWorksheets>
@@ -249,32 +305,61 @@ export const generateLocationStatusExcelHtml = ({
       </xml>
       <![endif]-->
       <style>
-        body {
+        @page {
+          size: A4 landscape;
+          margin: 0mm !important;
+          mso-header-margin: 0in;
+          mso-footer-margin: 0in;
+          mso-page-orientation: landscape;
+        }
+        * {
+          box-sizing: border-box;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        html, body {
           font-family: 'Segoe UI', Calibri, Arial, sans-serif;
-          margin: 16px;
-          background-color: #f8fafc;
+          margin: ${forPrint ? '0' : '8px'};
+          padding: ${forPrint ? '2mm' : '0'};
+          background-color: ${forPrint ? '#ffffff' : '#f8fafc'};
           color: #0f172a;
+          width: ${forPrint ? '297mm' : 'auto'};
         }
         .report-card {
           background-color: #ffffff;
-          border: 1px solid #cbd5e1;
-          border-radius: 16px;
-          padding: 20px;
-          box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+          border: ${forPrint ? '1px solid #cbd5e1' : '1px solid #cbd5e1'};
+          border-radius: ${forPrint ? '8px' : '16px'};
+          padding: ${forPrint ? '8px 10px' : '20px'};
+          ${forPrint ? '' : 'box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);'}
         }
         table.status-table {
           width: 100%;
           border-collapse: collapse;
           font-family: 'Segoe UI', Calibri, Arial, sans-serif;
-          margin-top: 14px;
+          margin-top: ${forPrint ? '6px' : '14px'};
         }
         table.status-table th, table.status-table td {
           border: 1px solid #cbd5e1;
         }
+        tr {
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        @media print {
+          html, body {
+            margin: 0 !important;
+            padding: 1.5mm !important;
+            background: #ffffff !important;
+          }
+          .report-card {
+            box-shadow: none !important;
+            padding: 6px 8px !important;
+          }
+        }
       </style>
     </head>
     <body>
-      <div class="report-card">
+      <div class="report-card" id="print-report-card">
         <!-- OGM Resmi Başlık ve İstatistik Şeridi -->
         <table style="width: 100%; border-collapse: collapse; background-color: #032514; border-radius: 12px; margin-bottom: 16px;">
           <tr>
@@ -382,4 +467,78 @@ export const exportLocationStatusToHtml = (options: LocationStatusExcelOptions, 
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+};
+
+// Yatay A4 (Kenar Boşlukları 0, Sayfaya Tam Sığdırılmış) Doğrudan Yazdır Fonksiyonu
+export const printLocationStatus = (options: LocationStatusExcelOptions) => {
+  const html = generateLocationStatusExcelHtml({ ...options, forPrint: true });
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '297mm';
+  iframe.style.height = '210mm';
+  iframe.style.border = '0';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
+  iframe.style.zIndex = '-1';
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    try {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const doc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!doc) {
+    cleanup();
+    return;
+  }
+
+  doc.open();
+  doc.write('<!DOCTYPE html>' + html);
+  doc.close();
+
+  const triggerPrint = () => {
+    const win = iframe.contentWindow;
+    if (!win) {
+      cleanup();
+      return;
+    }
+
+    try {
+      const card = doc.getElementById('print-report-card');
+      if (card) {
+        // A4 Landscape @ 96dpi ≈ 1122px × 793px (3mm tolerans ile 1106 × 776)
+        const availW = 1106;
+        const availH = 774;
+        const contentW = card.scrollWidth || availW;
+        const contentH = card.scrollHeight || availH;
+        const scale = Math.min(1, availW / contentW, availH / contentH);
+        if (scale < 1) {
+          (doc.body.style as any).zoom = scale.toFixed(4);
+        }
+      }
+    } catch {
+      // ignore layout measurement errors
+    }
+
+    win.addEventListener('afterprint', () => {
+      setTimeout(cleanup, 300);
+    }, { once: true });
+
+    // Güvenli yedek temizlik
+    setTimeout(cleanup, 60000);
+
+    win.focus();
+    win.print();
+  };
+
+  setTimeout(triggerPrint, 120);
 };

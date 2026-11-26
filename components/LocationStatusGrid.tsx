@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Aircraft, Status } from '../types';
-import { MapPin, Plane, Helicopter, ShieldCheck, AlertTriangle, Download, Search, LayoutGrid, Table, ArrowUpDown, Filter, FileSpreadsheet, Globe, Users, UserCheck, Wrench, RefreshCw, Sparkles } from 'lucide-react';
-import { exportLocationStatusToExcel, exportLocationStatusToHtml } from '../src/services/locationStatusExcelService';
+import { MapPin, Plane, Helicopter, ShieldCheck, AlertTriangle, Download, Search, LayoutGrid, Table, ArrowUpDown, Filter, FileSpreadsheet, Printer, Users, UserCheck, Wrench, RefreshCw, Sparkles } from 'lucide-react';
+import { exportLocationStatusToExcel, printLocationStatus } from '../src/services/locationStatusExcelService';
 import { getAircraftCrew, addYoklamaListener, syncYoklamaData } from '../services/yoklamaService';
 
 interface LocationStatusGridProps {
@@ -14,6 +14,26 @@ interface LocationStatusGridProps {
 
 // Standart bilinen filo tipleri
 const KNOWN_TYPES = ['T-70', 'AT-802', 'Bell-429', 'B-360', 'C-650'];
+
+const isBakimAircraft = (ac: Aircraft): boolean => {
+  const isFaal = ac.durum === Status.FAAL || ac.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ;
+  if (isFaal) return false;
+  const tipUpper = String(ac.durumTipi || '').toLocaleUpperCase('tr-TR');
+  const ayrintiUpper = String(ac.durumAyrintisi || '').toLocaleUpperCase('tr-TR');
+  const durumUpper = String(ac.durum || '').toLocaleUpperCase('tr-TR');
+  const code = String(ac.assignedCode || '').toUpperCase();
+  if (['A', 'PB', 'KK'].includes(code) || ayrintiUpper.includes('ARIZA') || ayrintiUpper.includes('PARÇA') || ayrintiUpper.includes('PARCA') || ayrintiUpper.includes('KAZA') || tipUpper === 'ARIZA') {
+    return false;
+  }
+  return (
+    tipUpper.includes('BAKIM') ||
+    ayrintiUpper.includes('BAKIM') ||
+    ayrintiUpper.includes('KABUL') ||
+    ayrintiUpper.includes('TBU') ||
+    durumUpper.includes('BAKIM') ||
+    ['B', 'BB', 'TBU', 'KM'].includes(code)
+  );
+};
 
 // Helikopter tipleri tespiti (T-70, Bell 429 vb.)
 export const isHelicopterType = (tip?: string): boolean => {
@@ -379,9 +399,9 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
     });
   };
 
-  // Bağımsız Web Sayfası (.html Formatı) Dışa Aktarma
-  const handleExportHtml = () => {
-    exportLocationStatusToHtml({
+  // Yatay A4 (0 Kenar Boşluğu, Sayfaya Tam Sığdırılmış) Doğrudan Yazdırma
+  const handlePrintLocationStatus = () => {
+    printLocationStatus({
       locationGroups,
       aircraftTypes,
       columnTotals,
@@ -567,12 +587,13 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
               </button>
 
               <button
-                onClick={handleExportHtml}
-                title="Birebir web sayfası tasarımıyla HTML formatında indir"
+                type="button"
+                onClick={handlePrintLocationStatus}
+                title="Konum Durum Çizelgesini yatay A4 kağıdına kenar boşluksuz tam sığacak şekilde doğrudan yazdır"
                 className="bg-emerald-950/80 hover:bg-emerald-900 active:scale-95 text-emerald-300 border border-emerald-600/50 hover:border-emerald-500 px-3.5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider shadow-md flex items-center gap-1.5 transition-all cursor-pointer"
               >
-                <Globe className="w-4 h-4 text-emerald-400" />
-                <span className="hidden xl:inline text-[11px]">WEB SAYFASI</span>
+                <Printer className="w-4 h-4 text-emerald-400" />
+                <span className="text-[11px]">YAZDIR</span>
               </button>
             </div>
           </div>
@@ -669,6 +690,7 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
                                 <div className="flex flex-wrap gap-1.5 justify-center items-center">
                                   {aircraftList.map(ac => {
                                     const isFaal = ac.durum === Status.FAAL || ac.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ;
+                                    const isBakim = isBakimAircraft(ac);
                                     const subDetail = getSubLocationDetail(ac, group.location);
                                     const crew = getAircraftCrew(ac);
                                     const crewTooltip = crew.allPersonnel.length > 0
@@ -684,11 +706,13 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
                                         className={`group px-2.5 py-1.5 rounded-xl border text-xs font-black transition-all flex flex-col items-center shadow-sm hover:scale-105 hover:shadow-md cursor-pointer ${
                                           isFaal
                                             ? 'bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-300/90'
+                                            : isBakim
+                                            ? 'bg-orange-50 hover:bg-orange-100 text-orange-900 border-orange-400/90'
                                             : 'bg-red-50 hover:bg-red-100 text-red-900 border-red-300/90'
                                         }`}
                                       >
                                         <div className="flex items-center gap-1.5">
-                                          <span className={`w-2 h-2 rounded-full shrink-0 ${isFaal ? 'bg-emerald-600 animate-pulse' : 'bg-red-600'}`} />
+                                          <span className={`w-2 h-2 rounded-full shrink-0 ${isFaal ? 'bg-emerald-600 animate-pulse' : isBakim ? 'bg-orange-500' : 'bg-red-600'}`} />
                                           <span className="tracking-wider">{ac.kuyrukNo}</span>
                                         </div>
                                         {ac.cagriKodu && (
@@ -701,6 +725,8 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
                                             className={`text-[8.5px] font-black tracking-tight leading-tight mt-0.5 px-1.5 py-0.5 rounded border ${
                                               isFaal
                                                 ? 'text-emerald-800 bg-emerald-50 border-emerald-200/80'
+                                                : isBakim
+                                                ? 'text-orange-800 bg-orange-50 border-orange-200/90'
                                                 : 'text-red-800 bg-red-50 border-red-200/80'
                                             }`}
                                           >
@@ -708,7 +734,11 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
                                           </span>
                                         )}
                                         {!isFaal && (
-                                          <span className="text-[8px] font-black uppercase text-red-700 mt-0.5 bg-red-200/70 px-1.5 rounded">
+                                          <span className={`text-[8px] font-black uppercase mt-0.5 px-1.5 rounded ${
+                                            isBakim
+                                              ? 'text-orange-800 bg-orange-200/80 border border-orange-300/70'
+                                              : 'text-red-700 bg-red-200/70'
+                                          }`}>
                                             {ac.durumTipi || 'BAKIMDA'}
                                           </span>
                                         )}
@@ -837,6 +867,7 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {aircraftList.map(ac => {
                             const isFaal = ac.durum === Status.FAAL || ac.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ;
+                            const isBakim = isBakimAircraft(ac);
                             const subDetail = getSubLocationDetail(ac, group.location);
                             const crew = getAircraftCrew(ac);
                             const crewTooltip = crew.allPersonnel.length > 0
@@ -853,23 +884,31 @@ export const LocationStatusGrid: React.FC<LocationStatusGridProps> = ({
                                 className={`text-left p-2.5 rounded-xl border transition-all hover:scale-[1.02] cursor-pointer ${
                                   isFaal
                                     ? 'bg-white hover:bg-emerald-50/50 border-emerald-200 text-gray-900 shadow-sm'
+                                    : isBakim
+                                    ? 'bg-orange-50/80 hover:bg-orange-100/60 border-orange-300 text-orange-950 shadow-sm'
                                     : 'bg-red-50/60 hover:bg-red-100/50 border-red-200 text-red-950 shadow-sm'
                                 }`}
                               >
                                 <div className="flex items-center justify-between">
-                                  <span className="font-black text-xs text-gray-900">{ac.kuyrukNo}</span>
-                                  <span className={`w-2 h-2 rounded-full ${isFaal ? 'bg-emerald-600' : 'bg-red-600'}`} />
+                                  <span className={`font-black text-xs ${isBakim ? 'text-orange-950' : 'text-gray-900'}`}>{ac.kuyrukNo}</span>
+                                  <span className={`w-2 h-2 rounded-full ${isFaal ? 'bg-emerald-600' : isBakim ? 'bg-orange-500' : 'bg-red-600'}`} />
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold text-gray-600 mt-0.5">
                                   <span>{ac.cagriKodu || '-'}</span>
                                   {subDetail && (
-                                    <span className="text-[8.5px] font-black text-emerald-800 bg-emerald-100/90 border border-emerald-200/80 px-1.5 py-0.5 rounded">
+                                    <span className={`text-[8.5px] font-black px-1.5 py-0.5 rounded border ${
+                                      isFaal
+                                        ? 'text-emerald-800 bg-emerald-100/90 border-emerald-200/80'
+                                        : isBakim
+                                        ? 'text-orange-800 bg-orange-100/90 border-orange-300/80'
+                                        : 'text-red-800 bg-red-100/90 border-red-200/80'
+                                    }`}>
                                       ({subDetail})
                                     </span>
                                   )}
                                 </div>
                                 <div className="flex items-center justify-between mt-2 pt-1 border-t border-gray-100 text-[9px] font-bold">
-                                  <span className={isFaal ? 'text-emerald-700' : 'text-red-700'}>
+                                  <span className={isFaal ? 'text-emerald-700' : isBakim ? 'text-orange-700' : 'text-red-700'}>
                                     {isFaal ? 'FAAL' : (ac.durumTipi || 'BAKIMDA')}
                                   </span>
                                   {ac.faydaliSaat !== null && ac.faydaliSaat !== undefined && (

@@ -255,13 +255,20 @@ export const parseSingleCellToHour = (val: any, aircraftType: string): number | 
   // 3. Handle string (HH:mm or decimal with comma/dot)
   if (typeof val === 'string') {
     let s = val.trim();
-    if (s === '-' || s === '0' || s === '00:00' || s === 'N/A') return null;
+    const sUpper = s.toUpperCase();
+    if (s === '' || s === '-' || s === '0' || s === '00:00' || sUpper === 'N/A' || sUpper === 'YOK') return null;
+
+    // Reject date strings (e.g. 5/12/2027, 24.12.2026, 2026-11-26) so they are never parsed as hours
+    if (s.includes('/') || /^\d{1,4}[\/\.\-]\d{1,2}[\/\.\-]\d{2,4}(\s|$)/.test(s)) {
+      return null;
+    }
 
     if (s.includes(':')) {
       const parts = s.split(':').map(Number);
-      if (parts.length >= 2) {
+      if (parts.length >= 2 && parts.every(p => !isNaN(p))) {
         return (parts[0] || 0) + (parts[1] || 0) / 60 + (parts[2] || 0) / 3600;
       }
+      return null;
     }
 
     // Replace Turkish separators: 1.728,5 -> 1728.5
@@ -271,6 +278,7 @@ export const parseSingleCellToHour = (val: any, aircraftType: string): number | 
       s = s.replace(',', '.');
     }
 
+    if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
     const n = parseFloat(s);
     if (!isNaN(n)) return n;
   }
@@ -458,15 +466,31 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
   }
 
   let data: any[] = [];
+  let at802HeaderRaw: any[][] | null = null;
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
-      const result = await proxyFetch(cleanUrl, {
+      const mainReq = proxyFetch(cleanUrl, {
         sheetId: config.sheetId,
         sheetName: config.sheetName || '',
         mapping: config.mapping,
         action: 'getAircraftData',
+        aircraftType: config.aircraftType,
         fetchTechnicalDetails: config.aircraftType === 'AT-802'
       });
+
+      const rawReq = config.aircraftType === 'AT-802'
+        ? proxyFetch(cleanUrl, {
+            sheetId: config.sheetId,
+            sheetName: config.sheetName || 'GÜNLÜK DURUM',
+            range: 'A1:AO20',
+            action: 'getRawData'
+          }).catch(() => null)
+        : Promise.resolve(null);
+
+      const [result, rawRes] = await Promise.all([mainReq, rawReq]);
+      if (Array.isArray(rawRes) && rawRes.length >= 3) {
+        at802HeaderRaw = rawRes;
+      }
       
       const resList = (result && (result.success || result.status === 'success') && Array.isArray(result.data)) 
         ? result.data 
@@ -491,14 +515,68 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
     return [];
   }
 
+  // AT-802 için GÜNLÜK DURUM sayfasının 2. satır başlıklarından sütunları dinamik çözümle
+  const at802HeaderMap = new Map<string, any>();
+  if (config.aircraftType === 'AT-802' && at802HeaderRaw && at802HeaderRaw.length >= 3) {
+    const headerRow = (at802HeaderRaw[1] || []).map((h: any) =>
+      String(h || '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('tr-TR')
+    );
+
+    const findCol = (predicate: (h: string, idx: number) => boolean, fallback: number): number => {
+      const idx = headerRow.findIndex((h, i) => predicate(h, i));
+      return idx !== -1 ? idx : fallback;
+    };
+
+    const kNoCol = findCol(h => h.includes('KUYRUK'), 1);
+    const durumCol = findCol(h => h.includes('DURUM') && !h.includes('SEBEB') && !h.includes('AYRINTI'), 2);
+    const detailCol = findCol(h => h.includes('SEBEB') || h.includes('AYRINTI'), 3);
+    const konumCol = findCol(h => h.includes('LOKASYON') || h.includes('KONUM'), 4);
+    const govdeCol = findCol(h => h.includes('GÖVDE') || h.includes('GOVDE'), 5);
+    const aciklamaCol = findCol(h => h.includes('AÇIKLAMA') || h.includes('ACIKLAMA'), 38);
+    const yillikCol = findCol(h => h.includes('YILLIK BAKIM') && !h.includes('2 YILLIK'), 34);
+    const aylikCol = findCol(h => h.includes('AYLIK') && !h.includes('3 AYLIK'), 12);
+
+    const kalanSaatCols: number[] = [];
+    headerRow.forEach((h, idx) => {
+      if (h === 'KALAN SAAT' && idx > 0) {
+        const prev = headerRow[idx - 1] || '';
+        // 25 ve 50 saatlik hat bakımlar faydalı saate dahil edilmez
+        if (!/\b(25|50)\s*SAATL[İI]K/.test(prev)) {
+          kalanSaatCols.push(idx);
+        }
+      }
+    });
+    const effectiveFaydaliCols = kalanSaatCols.length > 0 ? kalanSaatCols : [21, 23, 25, 27, 29, 31, 33];
+
+    for (let r = 2; r < at802HeaderRaw.length; r++) {
+      const row = at802HeaderRaw[r];
+      if (!Array.isArray(row)) continue;
+      const tailRaw = String(row[kNoCol] || '').trim();
+      const tailMatch = tailRaw.match(/OR-\d+/i);
+      if (!tailMatch) continue;
+      const tailKey = tailMatch[0].toUpperCase();
+      if (at802HeaderMap.has(tailKey)) continue;
+
+      at802HeaderMap.set(tailKey, {
+        durum: row[durumCol],
+        durumAyrintisi: row[detailCol],
+        konum: row[konumCol],
+        govdeUcusSaati: row[govdeCol],
+        aciklama: row[aciklamaCol],
+        bakimTakvimTarih: row[yillikCol],
+        frdsTestDateMain: row[aylikCol],
+        faydaliSaat: effectiveFaydaliCols.map(cIdx => row[cIdx])
+      });
+    }
+  }
+
   const now = new Date();
   const timestamp = now.toLocaleDateString('tr-TR') + ' ' + now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   try {
-    return data.map((item: any): Partial<Aircraft> | null => {
-      if (!item || typeof item !== 'object') return null;
-      const analysis = analyzeStatus(item);
-      let kuyrukNo = String(item.kuyrukNo || '').trim();
+    return data.map((rawItem: any): Partial<Aircraft> | null => {
+      if (!rawItem || typeof rawItem !== 'object') return null;
+      let kuyrukNo = String(rawItem.kuyrukNo || '').trim();
       
       // Clean tail number to remove model numbers and Spanish tescil (ignore parenthetical additions)
       const orMatch = kuyrukNo.match(/OR-\d+/i);
@@ -507,6 +585,9 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
       }
       
       const cleanKuyrukNo = kuyrukNo.toUpperCase();
+      const headerOverride = config.aircraftType === 'AT-802' ? at802HeaderMap.get(cleanKuyrukNo) : null;
+      const item = headerOverride ? { ...rawItem, ...headerOverride } : rawItem;
+      const analysis = analyzeStatus(item);
       
       let finalMinHour: number | null = null;
       let maintenanceHours: { bakimTuru: string, kalanSaat: number }[] = [];
@@ -529,7 +610,11 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
           { bakimTuru: 'Bakıma Kalan Saat (480 Saat)', kalanSaat: k480 ?? 0 }
         ];
       } else {
-        const faydaliRawCells = Array.isArray(item.faydaliSaat) ? item.faydaliSaat.flat(Infinity) : [item.faydaliSaat];
+        let faydaliRawCells = Array.isArray(item.faydaliSaat) ? item.faydaliSaat.flat(Infinity) : [item.faydaliSaat];
+        // Fallback safety: if AT-802 receives full V..AH range (13 cells) without header override, only evaluate KALAN SAAT even columns
+        if (config.aircraftType === 'AT-802' && !headerOverride && faydaliRawCells.length >= 13) {
+          faydaliRawCells = faydaliRawCells.filter((_, idx) => idx % 2 === 0);
+        }
         const validFaydaliHours = faydaliRawCells
           .map(cell => parseSingleCellToHour(cell, config.aircraftType))
           .filter((h): h is number => h !== null);
@@ -656,6 +741,7 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
         aircraft.landings = formatValueToString(item.landings);
         aircraft.engineStarts = formatValueToString(item.starts || item.engineStarts);
         aircraft.engineFlights = formatValueToString(item.flights || item.engineFlights);
+        aircraft.propeller = formatValueToString(item.propeller);
         aircraft.bakimTakvimTarih = formatDateIfISO(item.bakimTakvimTarih);
         
         // Prioritize technical sheet data (item.frdsTestDate or item.frdsTest) over main sheet data
@@ -788,11 +874,37 @@ export const fetchAircraftSpecificData = async (
   if (!cleanUrl || !cleanUrl.startsWith('http')) return { success: false };
   if (!cleanUrl.includes('script.google.com/macros/')) return { success: false };
   try {
-    return await proxyFetch(cleanUrl, {
+    const match = String(kuyrukNo || '').trim().match(/OR-\d+/i);
+    const cleanTail = match ? match[0].toUpperCase() : '';
+    const isAT802Tail = cleanTail.startsWith('OR-20');
+
+    const specificPromise = proxyFetch(cleanUrl, {
       action: 'getAircraftSpecificData',
       sheetId,
       kuyrukNo
     });
+
+    const propellerRawPromise = isAT802Tail
+      ? proxyFetch(cleanUrl, {
+          action: 'getRawData',
+          sheetId,
+          sheetName: `${cleanTail} Genel`,
+          range: 'B19'
+        }).catch(() => null)
+      : Promise.resolve(null);
+
+    const [specificRes, propellerRawRes] = await Promise.all([specificPromise, propellerRawPromise]);
+
+    if (specificRes && specificRes.success && specificRes.data) {
+      if ((specificRes.data.propeller === undefined || specificRes.data.propeller === '') && Array.isArray(propellerRawRes) && Array.isArray(propellerRawRes[0])) {
+        const b19Val = String(propellerRawRes[0][0] || '').trim();
+        if (b19Val) {
+          specificRes.data.propeller = b19Val;
+        }
+      }
+    }
+
+    return specificRes;
   } catch (error) {
     console.error("fetchAircraftSpecificData error:", error);
     return { success: false };

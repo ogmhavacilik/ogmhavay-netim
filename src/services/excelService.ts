@@ -109,36 +109,73 @@ export const generateFleetExcelHtml = (fleet: Aircraft[], dateStr: string) => {
     <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
     <head>
       <meta charset="utf-8" />
+      <!--[if gte mso 9]>
+      <xml>
+        <x:ExcelWorkbook>
+          <x:ExcelWorksheets>
+            <x:ExcelWorksheet>
+              <x:Name>Günlük Durum Raporu</x:Name>
+              <x:WorksheetOptions>
+                <x:DisplayGridlines/>
+                <x:FitToPage/>
+                <x:Print>
+                  <x:FitWidth>1</x:FitWidth>
+                  <x:FitHeight>1</x:FitHeight>
+                  <x:ValidPrinterInfo/>
+                  <x:PaperSizeIndex>9</x:PaperSizeIndex>
+                  <x:HorizontalResolution>600</x:HorizontalResolution>
+                  <x:VerticalResolution>600</x:VerticalResolution>
+                </x:Print>
+                <x:PageSetup>
+                  <x:Layout x:Orientation="Portrait"/>
+                  <x:Header x:Margin="0"/>
+                  <x:Footer x:Margin="0"/>
+                  <x:PageMargins x:Bottom="0" x:Left="0" x:Right="0" x:Top="0"/>
+                </x:PageSetup>
+              </x:WorksheetOptions>
+            </x:ExcelWorksheet>
+          </x:ExcelWorksheets>
+        </x:ExcelWorkbook>
+      </xml>
+      <![endif]-->
       <style>
-        table { border-collapse: collapse; width: 100%; font-family: Arial, sans-serif; }
-        th, td { border: 1.5px solid black; padding: 8px; text-align: center; vertical-align: middle; font-size: 12px; }
-        .title-row { font-weight: bold; font-size: 24px; text-align: center; padding: 15px; color: #1f2937; }
-        .header-row th { font-weight: bold; background-color: #d9d9d9; color: black; }
-        .date-text { color: #dc2626; font-weight: bold; text-align: right; font-size: 20px; padding-bottom: 10px; }
+        @page {
+          size: A4 portrait;
+          margin: 0in;
+          mso-header-margin: 0in;
+          mso-footer-margin: 0in;
+          mso-page-orientation: portrait;
+        }
+        html, body { margin: 0; padding: 0; }
+        table { border-collapse: collapse; width: 100%; font-family: Arial, sans-serif; table-layout: auto; }
+        th, td { border: 1px solid black; padding: 4px 5px; text-align: center; vertical-align: middle; font-size: 10.5px; }
+        .title-row { font-weight: bold; font-size: 18px; text-align: center; padding: 8px; color: #1f2937; }
+        .header-row th { font-weight: bold; background-color: #d9d9d9; color: black; font-size: 10px; }
+        .date-text { color: #dc2626; font-weight: bold; text-align: right; font-size: 16px; padding-bottom: 6px; }
         .faal { background-color: #e8f5e9; color: #2e7d32; font-weight: bold; }
         .gayrifaal { background-color: #ffebee; color: #c62828; font-weight: bold; }
-        .abbr-text { color: #dc2626; font-weight: bold; margin-left: 4px; }
-        .aciklama-cell { text-align: left; font-style: italic; white-space: pre-wrap; color: #4b5563; font-size: 11px; }
+        .abbr-text { color: #dc2626; font-weight: bold; margin-left: 3px; }
+        .aciklama-cell { text-align: left; font-style: italic; white-space: normal; word-wrap: break-word; color: #4b5563; font-size: 9.5px; width: 26%; }
       </style>
     </head>
     <body>
       <table>
         <tr>
-          <td colspan="3" style="border: none;"></td>
-          <td colspan="4" class="title-row" style="border: none;">ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU</td>
-          <td colspan="3" class="date-text" style="border: none;">${dateStr.split(' ')[0]}</td>
+          <td colspan="2" style="border: none;"></td>
+          <td colspan="6" class="title-row" style="border: none;">ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU</td>
+          <td colspan="2" class="date-text" style="border: none;">${dateStr.split(' ')[0]}</td>
         </tr>
         <tr class="header-row">
-          <th>SIRA NO</th>
-          <th>HAVA ARACI TİPİ</th>
-          <th>ÇAĞRI KODU</th>
-          <th>KUYRUK NUMARASI</th>
-          <th>GÖVDE SAATİ</th>
-          <th>DURUM</th>
-          <th>DURUM AYRINTISI</th>
-          <th>KONUM</th>
-          <th>FAYDALI SAAT</th>
-          <th style="text-align: left;">AÇIKLAMA</th>
+          <th style="width: 4%;">SIRA NO</th>
+          <th style="width: 9%;">HAVA ARACI TİPİ</th>
+          <th style="width: 8%;">ÇAĞRI KODU</th>
+          <th style="width: 11%;">KUYRUK NUMARASI</th>
+          <th style="width: 8%;">GÖVDE SAATİ</th>
+          <th style="width: 9%;">DURUM</th>
+          <th style="width: 9%;">DURUM AYRINTISI</th>
+          <th style="width: 9%;">KONUM</th>
+          <th style="width: 7%;">FAYDALI SAAT</th>
+          <th style="text-align: left; width: 26%;">AÇIKLAMA</th>
         </tr>
   `;
 

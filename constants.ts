@@ -2,11 +2,11 @@
 import { PlatformType, Status, StatusType, Aircraft, AircraftActivity } from './types';
 
 export const BELL_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz0eed7bLawR72nNG3VO3XEH_Qhe3sjIOJqcUpmFvWEQfd0SCRNgkqleb6MhHVnLA7V/exec";
-export const AT802_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyZv7_R75UDTiO2mwo9GaYG7M9e-q-da2My-EOr3w318XaoS4j9XVAf8Pt4FbD5FyInwg/exec";
+export const AT802_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxrNgeqtMKqis8QygElhjzUkIVeZMJS7W8ojNewN3BZKpqLB0vqVnB-Tby21_FCHmPJHg/exec";
 export const T70_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwvC8peKrqCpy1g13HQPzy4L9w3vC_ZG9IvVt8UBmyVE5wdJU5y8TJDKfzC1C6VIOCfEQ/exec"; 
 export const B360_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxrbIvbXLDJBC2_s9PeevqjIiIIWkDZ6kd2AoYG-4qnsFHatVT8AG9hVFb-3M_e-QJ8Gg/exec";
 export const C650_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxyuBXho9MbkE7ZhaahtQVIzwHY8v2jbvZ13ZcsX5pqCK8xc-d2n31tmlStP_OBCng8/exec";
-export const LOG_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzLN2aWy_0SEDA72YWTD2WceplMppMfTCTWcXLghOX3Xumfup1OwEnbt6Yxg6vzeKmWmw/exec";
+export const LOG_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwGWB0LME85vLEOmV7lideFlV4hfea388GRAxRs50pOWSGEFIb7_w7ZErIBuufg_v1vaw/exec";
 export const MAIL_LOG_SHEET_ID = "1Fw-l_O3vW45_TZs9GPQ19dt_NF0LagyWez4mVBvu6Bg";
 export const YAKIT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwJVvXLX84N_79x_Yik_flkQ1jjr70Krwqnj6vJ77gUnCSlUcs9oq2MkKpTy2ZIwtU/exec";
 export const YAKIT_SHEET_ID = "1ifdtoxjdr1U0YmMdeeByBEpHbLwEa7OTMoTLbm97WdQ";

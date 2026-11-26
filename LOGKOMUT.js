@@ -1944,6 +1944,276 @@ function doPost(e) {
       return jsonSuccess(debugAutoMail());
     }
 
+    // 📥 GELEN KUTUSU KAYIT & OKUMA ("hava araçları durum logkayıt" -> "Gelen Kutusu")
+    if (action === "saveInboxNotifications") {
+      var items = params.items || [];
+      if (!Array.isArray(items) || items.length === 0) {
+        return jsonSuccess({ saved: 0 });
+      }
+      var targetSheetName = params.sheetName || "Gelen Kutusu";
+      var inboxSheet = findSheet(ss, targetSheetName);
+      if (!inboxSheet) {
+        inboxSheet = ss.insertSheet(targetSheetName);
+        var headers = ["ID", "TARİH / SAAT", "PLATFORM", "KUYRUK NO", "KOLON / ALAN", "ÖNCEKİ DEĞER", "YENİ DEĞER", "GÜNCELLEME VE ANALİZ DETAYI"];
+        inboxSheet.appendRow(headers);
+        var headerRange = inboxSheet.getRange(1, 1, 1, headers.length);
+        headerRange.setBackground("#065f46").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
+        headerRange.setBorder(true, true, true, true, true, true);
+        inboxSheet.setFrozenRows(1);
+        inboxSheet.setColumnWidth(1, 110);
+        inboxSheet.setColumnWidth(2, 160);
+        inboxSheet.setColumnWidth(3, 110);
+        inboxSheet.setColumnWidth(4, 120);
+        inboxSheet.setColumnWidth(5, 160);
+        inboxSheet.setColumnWidth(6, 170);
+        inboxSheet.setColumnWidth(7, 170);
+        inboxSheet.setColumnWidth(8, 460);
+      }
+
+      var existingValues = inboxSheet.getDataRange().getValues();
+      var existingKeys = {};
+      for (var ei = 1; ei < existingValues.length; ei++) {
+        var eid = String(existingValues[ei][0] || "").trim();
+        var eDate = String(existingValues[ei][1] || "").trim();
+        var eTail = String(existingValues[ei][3] || "").trim().toUpperCase();
+        var eCol = String(existingValues[ei][4] || "").trim().toUpperCase();
+        var eMsg = String(existingValues[ei][7] || "").trim();
+        if (eid) existingKeys["id:" + eid] = true;
+        existingKeys[eDate + "|" + eTail + "|" + eCol + "|" + eMsg] = true;
+      }
+
+      var rowsToAdd = [];
+      var rowMeta = [];
+      items.forEach(function(it) {
+        if (!it || !it.mesaj) return;
+        var id = String(it.id || "").trim();
+        var tarih = String(it.tarih || "").trim();
+        var platform = String(it.platform || "").trim();
+        var kuyruk = String(it.kuyrukNo || "").trim().toUpperCase();
+        var kolon = String(it.kolon || "").trim();
+        var onceki = String(it.oncekiDeger !== undefined ? it.oncekiDeger : "").trim();
+        var yeni = String(it.yeniDeger !== undefined ? it.yeniDeger : "").trim();
+        var mesaj = String(it.mesaj || "").trim();
+
+        var compKey = tarih + "|" + kuyruk + "|" + kolon.toUpperCase() + "|" + mesaj;
+        if ((id && existingKeys["id:" + id]) || existingKeys[compKey]) {
+          return;
+        }
+        if (id) existingKeys["id:" + id] = true;
+        existingKeys[compKey] = true;
+
+        rowsToAdd.push([id || compKey, tarih, platform, kuyruk, kolon, onceki, yeni, mesaj]);
+        rowMeta.push(kolon.toUpperCase());
+      });
+
+      if (rowsToAdd.length > 0) {
+        var startRow = inboxSheet.getLastRow() + 1;
+        var writeRange = inboxSheet.getRange(startRow, 1, rowsToAdd.length, 8);
+        writeRange.setValues(rowsToAdd);
+        writeRange.setBorder(true, true, true, true, true, true);
+        writeRange.setVerticalAlignment("middle");
+        inboxSheet.getRange(startRow, 1, rowsToAdd.length, 5).setHorizontalAlignment("center");
+        inboxSheet.getRange(startRow, 6, rowsToAdd.length, 3).setHorizontalAlignment("left").setWrap(true);
+        inboxSheet.getRange(startRow, 4, rowsToAdd.length, 1).setFontWeight("bold");
+
+        for (var rm = 0; rm < rowMeta.length; rm++) {
+          var isAssign = rowMeta[rm] === "ANALİZ / ÇİZELGE" || rowMeta[rm] === "ATAMA KODU";
+          if (isAssign) {
+            inboxSheet.getRange(startRow + rm, 1, 1, 8).setBackground("#fff7ed");
+          }
+        }
+      }
+      SpreadsheetApp.flush();
+      return jsonSuccess({ saved: rowsToAdd.length });
+    }
+
+    if (action === "getInboxNotifications") {
+      var targetSheetName = params.sheetName || "Gelen Kutusu";
+      var inboxSheet = findSheet(ss, targetSheetName);
+      if (!inboxSheet) return jsonSuccess([]);
+      var values = inboxSheet.getDataRange().getDisplayValues();
+      var list = [];
+      for (var ri = values.length - 1; ri >= 1; ri--) {
+        var r = values[ri];
+        if (!r[7] && !r[3]) continue;
+        list.push({
+          id: r[0] || ("sheet_" + ri),
+          tarih: r[1] || "",
+          platform: r[2] || "",
+          kuyrukNo: r[3] || "",
+          kolon: r[4] || "",
+          oncekiDeger: r[5] || "",
+          yeniDeger: r[6] || "",
+          mesaj: r[7] || ""
+        });
+      }
+      return jsonSuccess(list);
+    }
+
+    // 📅 PLANLI BAKIM TAKİP CETVELİ KAYIT & OKUMA ("Planlı bakım tarihleri verisi")
+    if (action === "savePlannedMaintenance") {
+      var pmItems = params.items || [];
+      var pmSheetName = params.sheetName || "Planlı bakım tarihleri verisi";
+      var pmSheet = findSheet(ss, pmSheetName);
+      if (!pmSheet) {
+        pmSheet = ss.insertSheet(pmSheetName);
+      } else {
+        pmSheet.clear();
+      }
+      var pmHeaders = [
+        "KAYIT ID",
+        "HAVA ARACI TİPİ",
+        "KUYRUK NO",
+        "YAZILACAK METİN",
+        "BAŞLANGIÇ TARİHİ",
+        "BİTİŞ TARİHİ",
+        "PLANLANAN SÜRE (GÜN)",
+        "BAŞLANGIÇ HAFTASI",
+        "BİTİŞ HAFTASI",
+        "GÜNCELLENME TARİHİ"
+      ];
+      var pmHeaderRange = pmSheet.getRange(1, 1, 1, pmHeaders.length);
+      pmHeaderRange.setValues([pmHeaders])
+        .setBackground("#9a3412")
+        .setFontColor("#ffffff")
+        .setFontWeight("bold")
+        .setFontSize(10)
+        .setHorizontalAlignment("center")
+        .setVerticalAlignment("middle")
+        .setWrap(true)
+        .setBorder(true, true, true, true, true, true, "#7c2d12", SpreadsheetApp.BorderStyle.SOLID);
+      pmSheet.setRowHeight(1, 32);
+      pmSheet.setFrozenRows(1);
+
+      var pmColWidths = [210, 130, 115, 290, 145, 145, 145, 155, 155, 175];
+      for (var cw = 0; cw < pmColWidths.length; cw++) {
+        pmSheet.setColumnWidth(cw + 1, pmColWidths[cw]);
+      }
+
+      if (Array.isArray(pmItems) && pmItems.length > 0) {
+        var pmRows = pmItems.map(function(it) {
+          var sStr = String(it.startDate || "").trim();
+          var eStr = String(it.endDate || "").trim();
+          var diffDays = "";
+          if (sStr && eStr) {
+            var sp = sStr.split("-");
+            var ep = eStr.split("-");
+            if (sp.length === 3 && ep.length === 3) {
+              var sd = new Date(parseInt(sp[0], 10), parseInt(sp[1], 10) - 1, parseInt(sp[2], 10));
+              var ed = new Date(parseInt(ep[0], 10), parseInt(ep[1], 10) - 1, parseInt(ep[2], 10));
+              if (!isNaN(sd.getTime()) && !isNaN(ed.getTime())) {
+                diffDays = Math.round((ed.getTime() - sd.getTime()) / 86400000) + 1;
+              }
+            }
+          }
+          var updRaw = String(it.updatedAt || "").trim();
+          if (!updRaw) {
+            updRaw = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Europe/Istanbul", "dd.MM.yyyy HH:mm");
+          }
+          return [
+            String(it.id || ((it.kuyrukNo || "") + "_" + sStr + "_" + eStr)),
+            String(it.tip || ""),
+            String(it.kuyrukNo || ""),
+            String(it.maintenanceType || "PLANLI BAKIM"),
+            sStr,
+            eStr,
+            diffDays,
+            String(it.startWeekLabel || ""),
+            String(it.endWeekLabel || ""),
+            updRaw
+          ];
+        });
+        var pmRange = pmSheet.getRange(2, 1, pmRows.length, pmHeaders.length);
+        pmSheet.getRange(2, 5, pmRows.length, 2).setNumberFormat("@");
+        pmRange.setValues(pmRows)
+          .setBorder(true, true, true, true, true, true, "#fdba74", SpreadsheetApp.BorderStyle.SOLID)
+          .setHorizontalAlignment("center")
+          .setVerticalAlignment("middle")
+          .setFontSize(10);
+        for (var prIdx = 0; prIdx < pmRows.length; prIdx++) {
+          pmSheet.getRange(2 + prIdx, 1, 1, pmHeaders.length).setBackground(prIdx % 2 === 0 ? "#ffffff" : "#fff7ed");
+        }
+        pmSheet.getRange(2, 3, pmRows.length, 1).setFontWeight("bold");
+        pmSheet.getRange(2, 4, pmRows.length, 1).setHorizontalAlignment("left").setWrap(true);
+      }
+      SpreadsheetApp.flush();
+      return jsonSuccess({ saved: Array.isArray(pmItems) ? pmItems.length : 0, sheetName: pmSheet.getName() });
+    }
+
+    if (action === "getPlannedMaintenance") {
+      var pmSheetName = params.sheetName || "Planlı bakım tarihleri verisi";
+      var pmSheet = findSheet(ss, pmSheetName);
+      if (!pmSheet && pmSheetName !== "Planlı Bakım Takip") {
+        pmSheet = findSheet(ss, "Planlı Bakım Takip");
+      }
+      if (!pmSheet) return jsonSuccess([]);
+
+      var normalizePmDate = function(val) {
+        if (val instanceof Date && !isNaN(val.getTime())) {
+          return Utilities.formatDate(val, Session.getScriptTimeZone() || "Europe/Istanbul", "yyyy-MM-dd");
+        }
+        var s = String(val || "").trim();
+        if (!s) return "";
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        var isoPrefix = s.match(/^(\d{4}-\d{2}-\d{2})T/);
+        if (isoPrefix) return isoPrefix[1];
+        var dmy = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+        if (dmy) {
+          var dd = dmy[1].length === 1 ? "0" + dmy[1] : dmy[1];
+          var mm = dmy[2].length === 1 ? "0" + dmy[2] : dmy[2];
+          var yy = dmy[3].length === 2 ? "20" + dmy[3] : dmy[3];
+          return yy + "-" + mm + "-" + dd;
+        }
+        return s;
+      };
+
+      var pmValues = pmSheet.getDataRange().getValues();
+      var pmDisplay = pmSheet.getDataRange().getDisplayValues();
+      if (pmValues.length <= 1) return jsonSuccess([]);
+
+      var hdrs = (pmDisplay[0] || []).map(function(h) { return String(h || "").toUpperCase().trim(); });
+      var findColIdx = function(patterns, fallbackIdx) {
+        for (var hi = 0; hi < hdrs.length; hi++) {
+          for (var pi2 = 0; pi2 < patterns.length; pi2++) {
+            if (hdrs[hi].indexOf(patterns[pi2]) !== -1) return hi;
+          }
+        }
+        return fallbackIdx;
+      };
+
+      var cId = findColIdx(["KAYIT ID", "ID"], 0);
+      var cTip = findColIdx(["HAVA ARACI TİPİ", "TİP"], 1);
+      var cKuyruk = findColIdx(["KUYRUK"], 2);
+      var cTur = findColIdx(["YAZILACAK METİN", "YAZILACAK METIN", "BAKIM TÜRÜ", "AÇIKLAMA"], 3);
+      var cStart = findColIdx(["BAŞLANGIÇ TARİHİ", "BASLANGIC TARIHI"], 4);
+      var cEnd = findColIdx(["BİTİŞ TARİHİ", "BITIS TARIHI"], 5);
+      var cStartW = findColIdx(["BAŞLANGIÇ HAFTASI", "BASLANGIC HAFTASI"], hdrs.length >= 10 ? 7 : 6);
+      var cEndW = findColIdx(["BİTİŞ HAFTASI", "BITIS HAFTASI"], hdrs.length >= 10 ? 8 : 7);
+      var cUpd = findColIdx(["GÜNCELLENME"], hdrs.length >= 10 ? 9 : 8);
+
+      var pmOut = [];
+      for (var pi = 1; pi < pmValues.length; pi++) {
+        var prDisp = pmDisplay[pi];
+        var prVal = pmValues[pi];
+        var kuyrukVal = String(prDisp[cKuyruk] || "").trim().toUpperCase();
+        var sDate = normalizePmDate(prVal[cStart] instanceof Date ? prVal[cStart] : prDisp[cStart]);
+        var eDate = normalizePmDate(prVal[cEnd] instanceof Date ? prVal[cEnd] : prDisp[cEnd]);
+        if (!kuyrukVal || !sDate || !eDate) continue;
+        pmOut.push({
+          id: String(prDisp[cId] || (kuyrukVal + "_" + sDate + "_" + eDate)),
+          tip: String(prDisp[cTip] || "").trim(),
+          kuyrukNo: kuyrukVal,
+          maintenanceType: String(prDisp[cTur] || "PLANLI BAKIM").trim(),
+          startDate: sDate,
+          endDate: eDate,
+          startWeekLabel: String(prDisp[cStartW] || "").trim(),
+          endWeekLabel: String(prDisp[cEndW] || "").trim(),
+          updatedAt: String(prDisp[cUpd] || "").trim()
+        });
+      }
+      return jsonSuccess(pmOut);
+    }
+
     return jsonError("Bilinmeyen işlem: " + action);
   } catch (err) {
     return jsonError(err.toString());

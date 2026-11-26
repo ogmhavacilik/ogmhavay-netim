@@ -40,6 +40,7 @@ interface DataUpdateFormProps {
       bakim480H?: string;
       bakimTakvimTarih?: string;
       bakim200H?: string;
+      propeller?: string;
     },
     isPastDate: boolean
   ) => void;
@@ -175,6 +176,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     landings: '',
     starts: '',
     flights: '',
+    propeller: '',
     frdsTest: '',
     motorCalisma: ''
   });
@@ -589,6 +591,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
         landings: at802Data.landings,
         starts: at802Data.starts,
         flights: at802Data.flights,
+        propeller: at802Data.propeller,
         frdsTest: at802Data.frdsTest,
         motorCalisma: at802Data.motorCalisma,
         konum: formData.konum,
@@ -860,7 +863,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
               bakim120H: formData.bakim120H,
               bakim480H: formData.bakim480H,
               bakimTakvimTarih: formData.bakimTakvimTarih,
-              bakim200H: formData.bakim200H
+              bakim200H: formData.bakim200H,
+              propeller: finalData.propeller
             },
             false
           );
@@ -975,6 +979,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
             landings: logEntry?.landings || selectedAircraft.landings || '',
             starts: '',
             flights: '',
+            propeller: selectedAircraft.propeller || '',
             frdsTest: formatForDateInput(selectedAircraft.frdsTestDate),
             motorCalisma: formatForDateInput(selectedAircraft.motorRunDate),
           });
@@ -1011,6 +1016,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
             landings: selectedAircraft.landings || '',
             starts: selectedAircraft.engineStarts || '',
             flights: selectedAircraft.engineFlights || '',
+            propeller: selectedAircraft.propeller || '',
             frdsTest: formatForDateInput(selectedAircraft.frdsTestDate),
             motorCalisma: formatForDateInput(selectedAircraft.motorRunDate),
           });
@@ -1026,6 +1032,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                   landings: res.data.landings || selectedAircraft.landings || prev.landings || '',
                   starts: res.data.starts || selectedAircraft.engineStarts || prev.starts || '',
                   flights: res.data.flights || selectedAircraft.engineFlights || prev.flights || '',
+                  propeller: res.data.propeller || selectedAircraft.propeller || prev.propeller || '',
                   frdsTest: formatForDateInput(res.data.frdsTest || selectedAircraft.frdsTestDate),
                   motorCalisma: formatForDateInput(res.data.motorCalisma || selectedAircraft.motorRunDate)
                 }));
@@ -1563,6 +1570,10 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                                   <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">ENGINE FLIGHTS</label>
                                   <input disabled={isPastDate} type="text" value={at802Data.flights} onChange={e => setAt802Data({...at802Data, flights: e.target.value})} className="w-full bg-white text-black border-2 border-transparent rounded-xl px-4 py-3 font-bold focus:border-emerald-500 outline-none transition-all" />
                                 </div>
+                                <div className={`space-y-2${disabledClass}`}>
+                                  <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">PROPELLER</label>
+                                  <input disabled={isPastDate} type="text" value={at802Data.propeller} onChange={e => setAt802Data({...at802Data, propeller: e.target.value})} className="w-full bg-white text-black border-2 border-transparent rounded-xl px-4 py-3 font-bold focus:border-emerald-500 outline-none transition-all" />
+                                </div>
                               </div>
                             </div>
 
@@ -1570,16 +1581,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                               <h4 className="text-white font-black tracking-widest border-b border-white/10 pb-2">TEST VE ÇALIŞMALAR</h4>
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div className="space-y-2">
-                                  <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">FRDS TESTİ HAFTALIK YAPILDIĞI TARİH</label>
+                                  <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">FRDS TEST TARİHİ</label>
                                   <input disabled={isPastDate} type="date" value={at802Data.frdsTest} onChange={e => setAt802Data({...at802Data, frdsTest: e.target.value})} className="w-full bg-white text-black border-2 border-transparent rounded-xl px-4 py-3 font-bold focus:border-emerald-500 outline-none transition-all" />
-                                  {at802Data.frdsTest && (
-                                    <div className="mt-1 space-y-0.5">
-                                      <div className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">BİR SONRAKİ TEST: {getNextDate(at802Data.frdsTest)}</div>
-                                      <div className={`text-[10px] font-black uppercase tracking-widest ${getAT802ColorClass(getRemainingDays(at802Data.frdsTest))}`}>
-                                        KALAN GÜN SAYISI: {getRemainingDays(at802Data.frdsTest)! < 0 ? `${Math.abs(getRemainingDays(at802Data.frdsTest)!)} GÜN GEÇTİ` : `${getRemainingDays(at802Data.frdsTest)} GÜN`}
-                                      </div>
-                                    </div>
-                                  )}
                                 </div>
                                 <div className={`space-y-2${disabledClass}`}>
                                   <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">MOTOR ÇALIŞMASI YAPILDIĞI TARİH</label>
@@ -2129,6 +2132,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                     landings: '',
                     starts: '',
                     flights: '',
+                    propeller: '',
                     frdsTest: '',
                     motorCalisma: ''
                   });

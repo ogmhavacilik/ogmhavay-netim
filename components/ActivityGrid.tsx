@@ -1,7 +1,8 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
-import { AircraftActivity, DailyStatusCode, Aircraft } from '../types';
-import { X, Clock, Calendar, Activity, Helicopter, Plane, Filter, CheckSquare, Square, EyeOff, Check } from 'lucide-react';
+import { AircraftActivity, DailyStatusCode, Aircraft, PlannedMaintenancePeriod } from '../types';
+import { formatDMY } from '../src/services/plannedMaintenanceService';
+import { X, Clock, Calendar, Activity, Helicopter, Plane, Filter, CheckSquare, Square, EyeOff, Check, Wrench } from 'lucide-react';
 import { motion } from 'motion/react';
 
 const isHelicopterType = (tip?: string): boolean => {
@@ -13,6 +14,8 @@ const isHelicopterType = (tip?: string): boolean => {
 interface ActivityGridProps {
   activities: AircraftActivity[];
   fleet?: Aircraft[];
+  plannedMaintenance?: PlannedMaintenancePeriod[];
+  onRefreshPlannedMaintenance?: () => Promise<void>;
   startDate: Date;
   endDate: Date;
   title: string;
@@ -22,11 +25,13 @@ interface ActivityGridProps {
   sortByFaydaliSaat?: boolean;
 }
 
-const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], startDate, endDate, title, onExport, onDayClick, sortByCagriKodu = false, sortByFaydaliSaat = false }) => {
+const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], plannedMaintenance = [], onRefreshPlannedMaintenance, startDate, endDate, title, onExport, onDayClick, sortByCagriKodu = false, sortByFaydaliSaat = false }) => {
   const [selectedDayView, setSelectedDayView] = useState<{ activity: AircraftActivity, date: Date } | null>(null);
   const [excludedTypes, setExcludedTypes] = useState<string[]>([]);
   const [excludedTailNumbers, setExcludedTailNumbers] = useState<string[]>([]);
   const [activeTailFilterType, setActiveTailFilterType] = useState<string | null>(null);
+  const [showPlannedMaintenance, setShowPlannedMaintenance] = useState<boolean>(false);
+  const [isRefreshingPlanned, setIsRefreshingPlanned] = useState<boolean>(false);
 
   // Mevcut tüm hava aracı tipleri
   const availableTypes = useMemo(() => {
@@ -137,6 +142,17 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
     return [...list].sort((a, b) => getOrder(a.cagriKodu) - getOrder(b.cagriKodu));
   }, [activities, activeTailFilterType]);
 
+  const plannedByTail = useMemo(() => {
+    const map = new Map<string, PlannedMaintenancePeriod[]>();
+    plannedMaintenance.forEach(p => {
+      const k = String(p.kuyrukNo || '').trim().toUpperCase();
+      if (!k) return;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k)!.push(p);
+    });
+    return map;
+  }, [plannedMaintenance]);
+
   const [tooltip, setTooltip] = useState<{
     kuyrukNo: string;
     tip: string;
@@ -148,6 +164,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
     events: { hour: number; exactMins: number; type: string; status: string; desc: string }[];
     isKarma: boolean;
     exemptionNote?: string;
+    plannedPeriod?: PlannedMaintenancePeriod;
     x: number;
     y: number;
   } | null>(null);
@@ -243,6 +260,11 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
       }
     }
 
+    const tailPeriods = plannedByTail.get(String(act.kuyrukNo || '').trim().toUpperCase()) || [];
+    const matchedPeriod = showPlannedMaintenance
+      ? tailPeriods.find(p => dateStrKey >= p.startDate && dateStrKey <= p.endDate)
+      : undefined;
+
     setTooltip({
       kuyrukNo: act.kuyrukNo,
       tip: act.tip,
@@ -254,6 +276,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
       events,
       isKarma,
       exemptionNote,
+      plannedPeriod: matchedPeriod,
       x: e.clientX,
       y: e.clientY
     });
@@ -323,7 +346,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
   }, [startDate, endDate, currentTime]);
 
   const getStatusClass = (code: DailyStatusCode | string, isCompletedToday?: boolean) => {
-    if (code === 'K' || isCompletedToday || code === 'FY') return 'bg-white p-0 relative overflow-hidden border-black';
+    if (code === 'K' || isCompletedToday || code === 'FY') return 'bg-white p-0 relative border-black';
     switch (code) {
       case 'B': case 'BB': case 'TBU': case 'KM': return 'bg-[#FFFF00] text-black font-black border-black'; // SARI
       case 'A': case 'PB': case 'KK': return 'bg-[#FF0000] text-white font-black border-black'; // KIRMIZI
@@ -483,7 +506,43 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
               </span>
             )}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={async () => {
+                const nextState = !showPlannedMaintenance;
+                setShowPlannedMaintenance(nextState);
+                if (nextState && onRefreshPlannedMaintenance) {
+                  setIsRefreshingPlanned(true);
+                  try {
+                    await onRefreshPlannedMaintenance();
+                  } finally {
+                    setIsRefreshingPlanned(false);
+                  }
+                }
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider border-2 flex items-center gap-2 transition-all cursor-pointer shadow-sm ${
+                showPlannedMaintenance
+                  ? 'bg-orange-500 text-white border-orange-600 shadow-orange-200'
+                  : 'bg-white text-orange-800 border-orange-300 hover:bg-orange-50'
+              }`}
+              title="'Planlı bakım tarihleri verisi' sayfasından okuyup faaliyet çizelgesi üzerinde şeffaf turuncu alan olarak göster"
+            >
+              <div className={`w-4 h-4 rounded flex items-center justify-center border text-[10px] ${
+                showPlannedMaintenance
+                  ? 'bg-white border-white text-orange-600 font-black'
+                  : 'bg-orange-100 border-orange-400 text-transparent'
+              }`}>
+                ✓
+              </div>
+              <Calendar className={`w-3.5 h-3.5 shrink-0 ${isRefreshingPlanned ? 'animate-spin' : ''}`} />
+              <span>{isRefreshingPlanned ? 'VERİ OKUNUYOR...' : 'PLANLI BAKIMLARI GÖSTER'}</span>
+              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-black ${
+                showPlannedMaintenance ? 'bg-orange-700 text-white' : 'bg-orange-100 text-orange-800'
+              }`}>
+                {plannedMaintenance.length}
+              </span>
+            </button>
             <span className="text-[11px] font-bold text-slate-500">
               Çizelgede: <strong className="text-emerald-700 font-black">{filteredActivities.length}</strong> / {activities.length} Hava Aracı
             </span>
@@ -860,6 +919,44 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
                             // Sadece Faal başlangıç saati yazılmış ama Gayrı Faal durumu yoksa yıldız gösterilmez.
                             const isKarma = status === 'K' || (isCompletedToday && hasGayriFaalCode && hasFaalCode);
 
+                            // Planlı Bakım Takip Cetveli Eşleşmesi
+                            const tailPlannedList = showPlannedMaintenance
+                              ? (plannedByTail.get(String(act.kuyrukNo || '').trim().toUpperCase()) || [])
+                              : [];
+                            const activePlanned = tailPlannedList.find(p => dateStrKey >= p.startDate && dateStrKey <= p.endDate);
+
+                            let isPlannedStart = false;
+                            let isPlannedEnd = false;
+                            let plannedSpanCols = 0;
+
+                            if (activePlanned) {
+                              const prevDate = dIdx > 0 ? visibleDates[dIdx - 1] : null;
+                              const prevKey = prevDate
+                                ? `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}-${String(prevDate.getDate()).padStart(2, '0')}`
+                                : null;
+                              const nextDate = dIdx < visibleDates.length - 1 ? visibleDates[dIdx + 1] : null;
+                              const nextKey = nextDate
+                                ? `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}-${String(nextDate.getDate()).padStart(2, '0')}`
+                                : null;
+
+                              isPlannedStart = !prevKey || !(prevKey >= activePlanned.startDate && prevKey <= activePlanned.endDate);
+                              isPlannedEnd = !nextKey || !(nextKey >= activePlanned.startDate && nextKey <= activePlanned.endDate);
+
+                              if (isPlannedStart) {
+                                let count = 1;
+                                for (let kIdx = dIdx + 1; kIdx < visibleDates.length; kIdx++) {
+                                  const dCheck = visibleDates[kIdx];
+                                  const dCheckKey = `${dCheck.getFullYear()}-${String(dCheck.getMonth() + 1).padStart(2, '0')}-${String(dCheck.getDate()).padStart(2, '0')}`;
+                                  if (dCheckKey >= activePlanned.startDate && dCheckKey <= activePlanned.endDate) {
+                                    count++;
+                                  } else {
+                                    break;
+                                  }
+                                }
+                                plannedSpanCols = count;
+                              }
+                            }
+
                             return (
                               <td 
                                 key={dIdx} 
@@ -942,12 +1039,37 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
                                      })()}
                                   </div>
                                 ) : status === 'FY' ? (
-                                  <div className="absolute inset-0 w-full h-full min-h-[24px] flex items-center justify-center font-black text-[9px] text-red-900 drop-shadow-sm" style={{ background: 'linear-gradient(135deg, #DCFCE7 50%, #FF0000 50%)' }}>
+                                  <div className="absolute inset-0 w-full h-full min-h-[24px] overflow-hidden flex items-center justify-center font-black text-[9px] text-red-900 drop-shadow-sm" style={{ background: 'linear-gradient(135deg, #DCFCE7 50%, #FF0000 50%)' }}>
                                     FY
                                   </div>
                                 ) : (
-                                  <div className="flex items-center justify-center min-h-[24px]">
+                                  <div className="flex items-center justify-center min-h-[24px] relative z-[10]">
                                     {status !== 'F' && status}
+                                  </div>
+                                )}
+
+                                {/* PLANLI BAKIM TAKİP CETVELİ ŞEFFAF TURUNCU ALAN OVERLAY */}
+                                {activePlanned && (
+                                  <div
+                                    className="absolute inset-0 pointer-events-none z-[25]"
+                                    style={{
+                                      backgroundColor: 'rgba(249, 115, 22, 0.28)',
+                                      borderTop: '2.5px solid #ea580c',
+                                      borderBottom: '2.5px solid #ea580c',
+                                      borderLeft: isPlannedStart ? '3px solid #c2410c' : undefined,
+                                      borderRight: isPlannedEnd ? '3px solid #c2410c' : undefined,
+                                    }}
+                                  >
+                                    {isPlannedStart && plannedSpanCols > 0 && (
+                                      <div
+                                        className="absolute inset-y-0 left-0 flex items-center justify-center pointer-events-none z-[35] overflow-hidden px-1"
+                                        style={{ width: `calc(${plannedSpanCols * 100}% + ${(plannedSpanCols - 1)}px)` }}
+                                      >
+                                        <span className="px-1.5 py-0.5 rounded bg-orange-600/80 text-white font-black text-[8px] leading-tight tracking-tight uppercase truncate max-w-full shadow-sm border border-orange-800/60">
+                                          {activePlanned.maintenanceType || 'PLANLI BAKIM'}
+                                        </span>
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                               </td>
@@ -1078,14 +1200,20 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
             </div>
           </div>
 
-          {/* Column 4: Karma (STAR) */}
+          {/* Column 4: Karma (STAR) & Planlı Bakım */}
           <div className="flex flex-col space-y-3">
-            <div className="flex flex-col">
+            <div className="flex flex-col space-y-3">
               <div className="flex items-center space-x-3 group">
                 <div className="px-3 h-10 border-2 border-black flex items-center justify-center bg-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-105 transition-transform min-w-[32px]">
                    <span className="text-[#f97316] text-[24px] font-black leading-none">*</span>
                 </div>
                 <div className="text-[10px] font-black text-slate-700 uppercase leading-tight">KARMA GÜN<br/>(HEM FAAL HEM GAYRİ FAAL)</div>
+              </div>
+              <div className="flex items-center space-x-3 group">
+                <div className="px-2 h-10 border-2 border-orange-600 flex items-center justify-center shadow-[2px_2px_0px_rgba(234,88,12,0.5)] group-hover:scale-105 transition-transform min-w-[40px]" style={{ backgroundColor: 'rgba(249, 115, 22, 0.28)' }}>
+                   <span className="text-orange-950 text-[8px] font-black uppercase">PLANLI</span>
+                </div>
+                <div className="text-[10px] font-black text-orange-800 uppercase leading-tight">PLANLI BAKIM TAKİP ALANI<br/>(TAKVİM SAPMA KONTROLÜ)</div>
               </div>
             </div>
           </div>
@@ -1345,6 +1473,20 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], sta
                 {tooltip.statusMeta.label}
               </span>
             </div>
+
+            {/* Planlı Bakım Bilgisi */}
+            {tooltip.plannedPeriod && (
+              <div className="p-2.5 rounded-lg text-[10px] font-bold border bg-orange-950/70 text-orange-200 border-orange-500/50 leading-snug space-y-1">
+                <div className="flex items-center gap-1.5 text-orange-400 font-black uppercase tracking-wider">
+                  <Calendar className="w-3.5 h-3.5 shrink-0" />
+                  <span>PLANLI BAKIM TAKVİMİ</span>
+                </div>
+                <div className="text-white font-black">{tooltip.plannedPeriod.maintenanceType}</div>
+                <div className="text-orange-300">
+                  {formatDMY(tooltip.plannedPeriod.startDate)} – {formatDMY(tooltip.plannedPeriod.endDate)}
+                </div>
+              </div>
+            )}
 
             {/* 3 Günlük Muafiyet Bilgisi (Gayrı faal durumlar için) */}
             {tooltip.exemptionNote && (

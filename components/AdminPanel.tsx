@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
-import { SheetConfig, Aircraft, AppNotification, DailyStatusCode } from '../types';
+import { SheetConfig, Aircraft, AppNotification, DailyStatusCode, PlannedMaintenancePeriod } from '../types';
 import { fetchAircraftDataFromAppsScript, formatToHHMM, parseSingleCellToHour } from '../services/sheetService';
 import { getMailRecipients, saveMailRecipient, deleteMailRecipient, MailRecipient, sendManualEmail, testMail, setupAutoMailTrigger, setupMidnightTrigger } from '../src/services/mailService';
 import { generateFleetExcelHtml } from '../src/services/excelService';
+import { parsePlannedMaintenanceExcel, formatDMY } from '../src/services/plannedMaintenanceService';
+import { Calendar, Upload, Trash2, CheckCircle2, Plus, RefreshCw } from 'lucide-react';
 
 interface AdminPanelProps {
   onSave: (configs: SheetConfig[], data: Partial<Aircraft>[]) => void;
@@ -12,14 +14,189 @@ interface AdminPanelProps {
   onCleanupLogs?: () => void;
   onClose: () => void;
   notifications: AppNotification[];
-  initialData?: any[]; 
+  initialData?: any[];
+  plannedMaintenance?: PlannedMaintenancePeriod[];
+  onSavePlannedMaintenance?: (items: PlannedMaintenancePeriod[]) => Promise<boolean>;
+  onRefreshPlannedMaintenance?: () => Promise<void>;
+  onRefreshInbox?: () => Promise<void>;
 }
 
-const AdminPanel: React.FC<AdminPanelProps> = ({ onSave, onOverride, onSyncLogs, onCleanupLogs, onClose, notifications, initialData = [] }) => {
-  const [activeSubTab, setActiveSubTab] = useState('notifications'); 
+const AdminPanel: React.FC<AdminPanelProps> = ({
+  onSave,
+  onOverride,
+  onSyncLogs,
+  onCleanupLogs,
+  onClose,
+  notifications,
+  initialData = [],
+  plannedMaintenance = [],
+  onSavePlannedMaintenance,
+  onRefreshPlannedMaintenance,
+  onRefreshInbox
+}) => {
+  const [activeSubTab, setActiveSubTab] = useState<'notifications' | 'override' | 'automail' | 'plannedMaintenance'>('notifications');
   const [isCleaningLogs, setIsCleaningLogs] = useState(false);
   const [previewData, setPreviewData] = useState<any[]>(initialData);
   const [isLoading, setIsLoading] = useState(false);
+
+  // Planlı Bakım Takip Cetveli State
+  const [plannedDraft, setPlannedDraft] = useState<PlannedMaintenancePeriod[]>(plannedMaintenance);
+  const [plannedSearch, setPlannedSearch] = useState('');
+  const [plannedFilterTip, setPlannedFilterTip] = useState('TÜMÜ');
+  const [isParsingPlanned, setIsParsingPlanned] = useState(false);
+  const [isSavingPlanned, setIsSavingPlanned] = useState(false);
+  const [isRefreshingPlanned, setIsRefreshingPlanned] = useState(false);
+  const [isClearingPlanned, setIsClearingPlanned] = useState(false);
+  const [isClearPasswordModalOpen, setIsClearPasswordModalOpen] = useState(false);
+  const [clearPasswordInput, setClearPasswordInput] = useState('');
+  const [clearPasswordError, setClearPasswordError] = useState<string | null>(null);
+  const [plannedStatusMsg, setPlannedStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isRefreshingInbox, setIsRefreshingInbox] = useState(false);
+  const [newManualPlanned, setNewManualPlanned] = useState({
+    kuyrukNo: '',
+    tip: 'AT-802',
+    maintenanceType: 'YILLIK BAKIM',
+    startDate: '',
+    endDate: ''
+  });
+
+  useEffect(() => {
+    setPlannedDraft(plannedMaintenance);
+  }, [plannedMaintenance]);
+
+  useEffect(() => {
+    if (activeSubTab === 'plannedMaintenance' && onRefreshPlannedMaintenance) {
+      setIsRefreshingPlanned(true);
+      onRefreshPlannedMaintenance().finally(() => setIsRefreshingPlanned(false));
+    }
+  }, [activeSubTab, onRefreshPlannedMaintenance]);
+
+  const handlePlannedExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsParsingPlanned(true);
+    setPlannedStatusMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = await parsePlannedMaintenanceExcel(buffer, file.name);
+      if (parsed.length === 0) {
+        setPlannedStatusMsg({
+          type: 'error',
+          text: 'Excel dosyasından tarihli bakım aralığı okunamadı. Ay/hafta başlıklarını ve kuyruk numaralarını kontrol ediniz.'
+        });
+      } else {
+        setPlannedDraft(parsed);
+        if (onSavePlannedMaintenance) {
+          setIsSavingPlanned(true);
+          const ok = await onSavePlannedMaintenance(parsed);
+          setIsSavingPlanned(false);
+          setPlannedStatusMsg({
+            type: ok ? 'success' : 'error',
+            text: ok
+              ? `${parsed.length} adet planlı bakım periyodu başarıyla çözümlendi ve kaydedildi. Faaliyet Çizelgesi üzerinden görüntüleyebilirsiniz.`
+              : `${parsed.length} adet kayıt çözümlendi ancak sunucu kaydında sorun oluştu.`
+          });
+        } else {
+          setPlannedStatusMsg({
+            type: 'success',
+            text: `${parsed.length} adet planlı bakım periyodu çözümlendi.`
+          });
+        }
+      }
+    } catch (err: any) {
+      setPlannedStatusMsg({
+        type: 'error',
+        text: `Excel okuma hatası: ${err?.message || String(err)}`
+      });
+    } finally {
+      setIsParsingPlanned(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSavePlannedDraft = async () => {
+    if (!onSavePlannedMaintenance) return;
+    setIsSavingPlanned(true);
+    setPlannedStatusMsg(null);
+    const ok = await onSavePlannedMaintenance(plannedDraft);
+    setIsSavingPlanned(false);
+    setPlannedStatusMsg({
+      type: ok ? 'success' : 'error',
+      text: ok
+        ? `${plannedDraft.length} adet planlı bakım kaydı "hava araçları durum logkayıt" -> "Planlı bakım tarihleri verisi" sayfasına kaydedildi.`
+        : 'Kaydetme sırasında bir hata oluştu.'
+    });
+  };
+
+  const handleClearPlanned = () => {
+    setClearPasswordInput('');
+    setClearPasswordError(null);
+    setIsClearPasswordModalOpen(true);
+  };
+
+  const handleConfirmClearPlanned = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (clearPasswordInput.trim() !== '1839') {
+      setClearPasswordError('Hatalı şifre! Temizleme işlemi için geçerli şifreyi giriniz.');
+      return;
+    }
+
+    setIsClearingPlanned(true);
+    setClearPasswordError(null);
+    try {
+      setPlannedDraft([]);
+      let ok = true;
+      if (onSavePlannedMaintenance) {
+        ok = await onSavePlannedMaintenance([]);
+      }
+      setIsClearPasswordModalOpen(false);
+      setClearPasswordInput('');
+      setPlannedStatusMsg({
+        type: ok ? 'success' : 'error',
+        text: ok
+          ? 'Tüm planlı bakım verileri sistemden ve "Planlı bakım tarihleri verisi" Excel sayfasından kalıcı olarak temizlendi.'
+          : 'Yerel veriler temizlendi ancak Google Sheet güncellenirken bir hata oluştu.'
+      });
+    } finally {
+      setIsClearingPlanned(false);
+    }
+  };
+
+  const handleAddManualPlanned = () => {
+    const k = newManualPlanned.kuyrukNo.trim().toUpperCase();
+    if (!k || !newManualPlanned.startDate || !newManualPlanned.endDate) {
+      setPlannedStatusMsg({ type: 'error', text: 'Lütfen Kuyruk No, Başlangıç Tarihi ve Bitiş Tarihi giriniz.' });
+      return;
+    }
+    if (newManualPlanned.endDate < newManualPlanned.startDate) {
+      setPlannedStatusMsg({ type: 'error', text: 'Bitiş tarihi başlangıç tarihinden önce olamaz.' });
+      return;
+    }
+    const item: PlannedMaintenancePeriod = {
+      id: `${k}_${newManualPlanned.startDate}_${newManualPlanned.endDate}_${Date.now()}`,
+      kuyrukNo: k,
+      tip: newManualPlanned.tip,
+      maintenanceType: newManualPlanned.maintenanceType.trim() || 'PLANLI BAKIM',
+      startDate: newManualPlanned.startDate,
+      endDate: newManualPlanned.endDate,
+      updatedAt: new Date().toISOString()
+    };
+    const next = [...plannedDraft, item];
+    setPlannedDraft(next);
+    setNewManualPlanned({ kuyrukNo: '', tip: 'AT-802', maintenanceType: 'YILLIK BAKIM', startDate: '', endDate: '' });
+    if (onSavePlannedMaintenance) {
+      onSavePlannedMaintenance(next);
+    }
+    setPlannedStatusMsg({ type: 'success', text: `${k} için planlı bakım dönemi eklendi ve kaydedildi.` });
+  };
+
+  const handleDeletePlannedItem = (id: string) => {
+    const next = plannedDraft.filter(p => p.id !== id);
+    setPlannedDraft(next);
+    if (onSavePlannedMaintenance) {
+      onSavePlannedMaintenance(next);
+    }
+  };
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [editingCode, setEditingCode] = useState<{ kuyrukNo: string, code: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -364,6 +541,14 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onSave, onOverride, onSyncLogs,
               <span className="text-[10px] font-black text-gray-700 uppercase tracking-[0.4em] block mb-2 ml-2">SİSTEM YÖNETİMİ</span>
               <button onClick={() => setActiveSubTab('override')} className={`w-full text-left px-5 py-3 font-black text-[10px] uppercase tracking-widest ${activeSubTab === 'override' ? 'text-emerald-400 bg-emerald-500/10 rounded-xl' : 'text-gray-600 hover:text-white'}`}>○ KESİN KOD MÜDAHALE</button>
               <button onClick={() => setActiveSubTab('automail')} className={`w-full text-left px-5 py-3 font-black text-[10px] uppercase tracking-widest ${activeSubTab === 'automail' ? 'text-emerald-400 bg-emerald-500/10 rounded-xl' : 'text-gray-600 hover:text-white'}`}>○ OTOMAİL SİSTEMİ</button>
+              <button onClick={() => setActiveSubTab('plannedMaintenance')} className={`w-full text-left px-5 py-3 font-black text-[10px] uppercase tracking-widest flex items-center justify-between ${activeSubTab === 'plannedMaintenance' ? 'text-orange-400 bg-orange-500/15 rounded-xl border border-orange-500/30' : 'text-gray-500 hover:text-orange-300'}`}>
+                <span>○ PLANLI BAKIM TAKİP CETVELİ</span>
+                {plannedDraft.length > 0 && (
+                  <span className="bg-orange-500 text-white text-[9px] px-2 py-0.5 rounded-full font-black">
+                    {plannedDraft.length}
+                  </span>
+                )}
+              </button>
             </div>
           </nav>
           <button onClick={onClose} className="py-6 rounded-[2rem] border-2 border-red-900/30 text-red-500 font-black text-[10px] uppercase tracking-[0.3em] hover:bg-red-950/30 transition-all">PANELİ KAPAT</button>
@@ -372,15 +557,33 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onSave, onOverride, onSyncLogs,
         <div className="flex-1 flex flex-col overflow-hidden bg-[#052e16] relative">
           {activeSubTab === 'notifications' ? (
             <div className="flex-1 flex flex-col overflow-hidden">
-                <div className="p-10 border-b border-green-900/40 bg-black/10 flex justify-between items-center">
+                <div className="p-10 border-b border-green-900/40 bg-black/10 flex flex-wrap gap-4 justify-between items-center">
                    <div>
                       <h1 className="text-white text-4xl font-black uppercase tracking-tighter italic">Gelen Kutusu</h1>
-                      <p className="text-emerald-500 text-[10px] font-bold uppercase tracking-[0.5em] mt-3">NOT: TURUNCU SATIRLAR CÜMLE ANALİZİ SONUCU ATANAN KODLARDIR</p>
+                      <p className="text-emerald-500 text-[10px] font-bold uppercase tracking-[0.35em] mt-3">
+                        HAVA ARAÇLARI DURUM LOGKAYIT → GELEN KUTUSU SAYFASINA ANLIK KAYIT EDİLİR • TURUNCU SATIRLAR ATANAN KODLARDIR
+                      </p>
                    </div>
-                   <button onClick={() => exportTableToExcel('inbox-table', 'Gelen_Kutusu_Loglari')} className="bg-emerald-600 hover:bg-emerald-500 text-white px-10 py-5 rounded-[2rem] font-black text-[10px] uppercase tracking-[0.3em] shadow-xl flex items-center">
-                      <svg className="w-4 h-4 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" strokeWidth={3}/></svg>
-                      GELEN KUTUSU EXCEL İNDİR
-                   </button>
+                   <div className="flex items-center gap-3">
+                     {onRefreshInbox && (
+                       <button
+                         onClick={async () => {
+                           setIsRefreshingInbox(true);
+                           await onRefreshInbox();
+                           setIsRefreshingInbox(false);
+                         }}
+                         disabled={isRefreshingInbox}
+                         className="bg-black/40 hover:bg-emerald-900/40 border border-emerald-500/40 text-emerald-300 px-6 py-4 rounded-[2rem] font-black text-[10px] uppercase tracking-widest flex items-center gap-2 transition-all disabled:opacity-50"
+                       >
+                         <RefreshCw className={`w-4 h-4 ${isRefreshingInbox ? 'animate-spin' : ''}`} />
+                         LOG SAYFASINDAN YENİLE
+                       </button>
+                     )}
+                     <button onClick={() => exportTableToExcel('inbox-table', 'Gelen_Kutusu_Loglari')} className="bg-emerald-600 hover:bg-emerald-500 text-white px-8 py-4 rounded-[2rem] font-black text-[10px] uppercase tracking-[0.25em] shadow-xl flex items-center">
+                        <svg className="w-4 h-4 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" strokeWidth={3}/></svg>
+                        GELEN KUTUSU EXCEL İNDİR
+                     </button>
+                   </div>
                 </div>
                 
                 <div className="flex-1 p-10 overflow-hidden">
@@ -392,9 +595,11 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onSave, onOverride, onSyncLogs,
                          <table id="inbox-table" className="w-full text-left border-collapse">
                            <thead className="sticky top-0 z-10">
                              <tr className="bg-emerald-700 text-white">
-                               <th className="px-8 py-6 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">TARİH / SAAT</th>
-                               <th className="px-8 py-6 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">KUYRUK NO</th>
-                               <th className="px-8 py-6 font-black text-[11px] uppercase tracking-widest">GÜNCELLEME VE ANALİZ DETAYI (DÜZENLEMEK İÇİN ÇİFT TIKLA)</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">TARİH / SAAT</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">KUYRUK NO / TİP</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">KOLON / ALAN</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">DEĞİŞİM</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest">GÜNCELLEME VE ANALİZ DETAYI</th>
                              </tr>
                            </thead>
                            <tbody className="divide-y divide-white/10">
@@ -405,15 +610,27 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onSave, onOverride, onSyncLogs,
                                    key={`${n.id}-${idx}`} 
                                    className={`group border-b border-white/5 transition-all ${isAssignment ? 'bg-orange-600/20 hover:bg-orange-600/30 cursor-pointer' : 'hover:bg-white/5'}`}
                                  >
-                                   <td className="px-8 py-6 text-emerald-400 font-black text-xs">{n.tarih}</td>
-                                   <td className="px-8 py-6 text-white font-black text-lg italic tracking-tighter">
+                                   <td className="px-6 py-5 text-emerald-400 font-black text-xs whitespace-nowrap">{n.tarih}</td>
+                                   <td className="px-6 py-5 text-white font-black text-lg italic tracking-tighter whitespace-nowrap">
                                       {n.kuyrukNo}
-                                      <div className={`text-[8px] uppercase mt-1 ${isAssignment ? 'text-orange-400 font-black' : 'text-gray-500'}`}>
+                                      <div className={`text-[8px] uppercase mt-1 ${isAssignment ? 'text-orange-400 font-black' : 'text-gray-400'}`}>
                                          {isAssignment ? `● ${n.platform} ANALİZ ATAMASI` : n.platform}
                                       </div>
                                    </td>
-                                   <td className="px-8 py-6">
-                                     <div className={`p-4 rounded-2xl text-white text-sm font-medium italic border transition-all ${isAssignment ? 'bg-orange-500/10 border-orange-500/20' : 'bg-black/20 border-white/5'}`}>
+                                   <td className="px-6 py-5 whitespace-nowrap">
+                                      <span className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase ${isAssignment ? 'bg-orange-500/20 text-orange-300 border border-orange-500/30' : 'bg-emerald-900/50 text-emerald-300 border border-emerald-700/40'}`}>
+                                        {n.kolon || '-'}
+                                      </span>
+                                   </td>
+                                   <td className="px-6 py-5 text-xs">
+                                      <div className="flex items-center gap-1.5 font-bold">
+                                        <span className="text-red-300/90 bg-red-950/50 px-2 py-0.5 rounded max-w-[140px] truncate" title={n.oncekiDeger}>{n.oncekiDeger || '-'}</span>
+                                        <span className="text-emerald-400">→</span>
+                                        <span className="text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded max-w-[140px] truncate" title={n.yeniDeger}>{n.yeniDeger || '-'}</span>
+                                      </div>
+                                   </td>
+                                   <td className="px-6 py-5">
+                                     <div className={`p-3.5 rounded-2xl text-white text-sm font-medium italic border transition-all ${isAssignment ? 'bg-orange-500/10 border-orange-500/20' : 'bg-black/20 border-white/5'}`}>
                                         {n.mesaj}
                                      </div>
                                    </td>
@@ -545,6 +762,323 @@ const AdminPanel: React.FC<AdminPanelProps> = ({ onSave, onOverride, onSyncLogs,
                       )}
                     </div>
                 </div>
+            </div>
+          ) : activeSubTab === 'plannedMaintenance' ? (
+            <div className="flex-1 flex flex-col p-8 sm:p-10 overflow-hidden">
+                <div className="p-8 border-b border-orange-500/30 flex flex-wrap gap-4 justify-between items-center bg-black/20 rounded-t-[2.5rem]">
+                   <div className="flex items-center gap-4">
+                      <div className="p-3.5 bg-orange-500/20 border border-orange-500/40 rounded-2xl text-orange-400">
+                        <Calendar className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <h1 className="text-white text-3xl font-black uppercase italic">Planlı Bakım Takip Cetveli</h1>
+                        <p className="text-orange-400 text-[10px] font-black uppercase tracking-widest mt-1">
+                          VERİLER "HAVA ARAÇLARI DURUM LOGKAYIT" &gt; "PLANLI BAKIM TARİHLERİ VERİSİ" SAYFASINDA SAKLANIR VE FAALİYET ÇİZELGESİ BURADAN OKUR
+                        </p>
+                      </div>
+                   </div>
+                   <div className="flex flex-wrap items-center gap-3">
+                      {onRefreshPlannedMaintenance && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setIsRefreshingPlanned(true);
+                            try {
+                              await onRefreshPlannedMaintenance();
+                              setPlannedStatusMsg({ type: 'success', text: '"Planlı bakım tarihleri verisi" sayfasından güncel kayıtlar okundu.' });
+                            } finally {
+                              setIsRefreshingPlanned(false);
+                            }
+                          }}
+                          disabled={isRefreshingPlanned}
+                          className="bg-white/10 hover:bg-white/20 text-orange-200 px-5 py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-wider border border-orange-500/40 flex items-center gap-2 transition-all disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-4 h-4 ${isRefreshingPlanned ? 'animate-spin' : ''}`} />
+                          <span>{isRefreshingPlanned ? 'OKUNUYOR...' : 'SAYFADAN YENİLE'}</span>
+                        </button>
+                      )}
+                      <label className="bg-orange-600 hover:bg-orange-500 text-white px-6 py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-xl flex items-center gap-2 cursor-pointer transition-all">
+                        <Upload className="w-4 h-4" />
+                        <span>{isParsingPlanned ? 'EXCEL OKUNUYOR...' : 'EXCEL YÜKLE (.XLSX / .XLS)'}</span>
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls"
+                          onChange={handlePlannedExcelUpload}
+                          disabled={isParsingPlanned}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleSavePlannedDraft}
+                        disabled={isSavingPlanned}
+                        className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-xl flex items-center gap-2 transition-all disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{isSavingPlanned ? 'KAYDEDİLİYOR...' : 'KAYDET VE ÇİZELGEYE AKTAR'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearPlanned}
+                        disabled={isSavingPlanned || isClearingPlanned}
+                        className="bg-red-900/60 hover:bg-red-700 text-red-200 px-5 py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-wider border border-red-500/40 flex items-center gap-2 transition-all disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>{isClearingPlanned ? 'TEMİZLENİYOR...' : 'TEMİZLE'}</span>
+                      </button>
+                   </div>
+                </div>
+
+                <div className="bg-[#021a0c] p-8 flex-1 overflow-y-auto custom-scrollbar rounded-b-[2.5rem] space-y-6">
+                   {plannedStatusMsg && (
+                     <div className={`p-4 rounded-2xl border font-bold text-xs flex items-center gap-3 ${
+                       plannedStatusMsg.type === 'success'
+                         ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
+                         : 'bg-red-950/70 border-red-500/40 text-red-300'
+                     }`}>
+                       <span>{plannedStatusMsg.text}</span>
+                     </div>
+                   )}
+
+                   {/* Özet İstatistik & Filtre */}
+                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                     <div className="bg-white/5 border border-orange-500/30 rounded-2xl p-4">
+                       <span className="text-[10px] font-black text-orange-400 uppercase tracking-widest block">PLANLI BAKIM KAYDI</span>
+                       <span className="text-3xl font-black text-white mt-1 block">{plannedDraft.length}</span>
+                     </div>
+                     <div className="bg-white/5 border border-emerald-500/20 rounded-2xl p-4">
+                       <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest block">PLANLANAN HAVA ARACI</span>
+                       <span className="text-3xl font-black text-white mt-1 block">
+                         {new Set(plannedDraft.map(p => p.kuyrukNo)).size}
+                       </span>
+                     </div>
+                     <div className="md:col-span-2 bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-wrap items-center gap-3">
+                       <input
+                         type="text"
+                         value={plannedSearch}
+                         onChange={(e) => setPlannedSearch(e.target.value)}
+                         placeholder="Kuyruk No veya Bakım Ara (OR-3125, YILLIK...)"
+                         className="flex-1 min-w-[200px] bg-black/50 border border-white/15 rounded-xl px-4 py-2.5 text-white font-bold text-xs outline-none focus:border-orange-500"
+                       />
+                       <select
+                         value={plannedFilterTip}
+                         onChange={(e) => setPlannedFilterTip(e.target.value)}
+                         className="bg-black/50 border border-white/15 rounded-xl px-3 py-2.5 text-white font-bold text-xs outline-none focus:border-orange-500"
+                       >
+                         <option value="TÜMÜ">Tüm Tipler</option>
+                         {Array.from(new Set(plannedDraft.map(p => p.tip))).filter(Boolean).map(t => (
+                           <option key={t} value={t}>{t}</option>
+                         ))}
+                       </select>
+                     </div>
+                   </div>
+
+                   {/* Manuel Kayıt Ekleme */}
+                   <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
+                     <div className="text-[10px] font-black text-orange-400 uppercase tracking-widest mb-3 flex items-center gap-1.5">
+                       <Plus className="w-3.5 h-3.5" /> MANUEL PLANLI BAKIM DÖNEMİ EKLE
+                     </div>
+                     <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
+                       <input
+                         type="text"
+                         placeholder="Kuyruk No (OR-3125)"
+                         value={newManualPlanned.kuyrukNo}
+                         onChange={(e) => setNewManualPlanned({ ...newManualPlanned, kuyrukNo: e.target.value })}
+                         className="bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-bold uppercase outline-none focus:border-orange-500"
+                       />
+                       <select
+                         value={newManualPlanned.tip}
+                         onChange={(e) => setNewManualPlanned({ ...newManualPlanned, tip: e.target.value })}
+                         className="bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-bold outline-none focus:border-orange-500"
+                       >
+                         <option value="AT-802">AT-802</option>
+                         <option value="Bell-429">Bell-429</option>
+                         <option value="T-70">T-70</option>
+                         <option value="B-360">B-360</option>
+                         <option value="C-650">C-650</option>
+                       </select>
+                       <input
+                         type="text"
+                         placeholder="Yazılacak Metin (Örn: YILLIK BAKIM)"
+                         value={newManualPlanned.maintenanceType}
+                         onChange={(e) => setNewManualPlanned({ ...newManualPlanned, maintenanceType: e.target.value })}
+                         className="bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-bold outline-none focus:border-orange-500"
+                       />
+                       <input
+                         type="date"
+                         value={newManualPlanned.startDate}
+                         onChange={(e) => setNewManualPlanned({ ...newManualPlanned, startDate: e.target.value })}
+                         className="bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-bold outline-none focus:border-orange-500 [color-scheme:dark]"
+                       />
+                       <input
+                         type="date"
+                         value={newManualPlanned.endDate}
+                         onChange={(e) => setNewManualPlanned({ ...newManualPlanned, endDate: e.target.value })}
+                         className="bg-black/50 border border-white/15 rounded-xl px-3 py-2 text-white text-xs font-bold outline-none focus:border-orange-500 [color-scheme:dark]"
+                       />
+                       <button
+                         type="button"
+                         onClick={handleAddManualPlanned}
+                         className="bg-orange-600 hover:bg-orange-500 text-white rounded-xl px-4 py-2 font-black text-xs uppercase tracking-wider transition-all"
+                       >
+                         EKLE
+                       </button>
+                     </div>
+                   </div>
+
+                   {/* Çözümlenen Planlı Bakım Tablosu */}
+                   {plannedDraft.length === 0 ? (
+                     <div className="bg-black/30 border-2 border-dashed border-orange-500/30 rounded-3xl p-12 text-center space-y-3">
+                       <Calendar className="w-12 h-12 text-orange-500/50 mx-auto" />
+                       <div className="text-white font-black text-sm uppercase tracking-widest">
+                         Henüz Planlı Bakım Takip Cetveli Yüklenmedi
+                       </div>
+                       <p className="text-gray-400 text-xs max-w-xl mx-auto">
+                         Yukarıdaki <strong className="text-orange-400">EXCEL YÜKLE</strong> butonunu kullanarak bakım planlama cetvelinizi yükleyin. Sistem haftalık Pazartesi sütunlarından ve hücre birleşimlerinden her hava aracı için başlangıç ve bitiş tarihlerini otomatik çıkaracaktır.
+                       </p>
+                     </div>
+                   ) : (
+                     <div className="bg-black/30 rounded-3xl border border-white/10 overflow-hidden">
+                       <table className="w-full text-left border-collapse">
+                         <thead className="bg-orange-950/70 text-orange-300 text-[10px] font-black uppercase tracking-widest border-b border-orange-500/30">
+                           <tr>
+                             <th className="px-5 py-4">SIRA</th>
+                             <th className="px-5 py-4">HAVA ARACI TİPİ</th>
+                             <th className="px-5 py-4">KUYRUK NO</th>
+                             <th className="px-5 py-4">YAZILACAK METİN</th>
+                             <th className="px-5 py-4 text-center">BAŞLANGIÇ TARİHİ</th>
+                             <th className="px-5 py-4 text-center">BİTİŞ TARİHİ</th>
+                             <th className="px-5 py-4 text-center">PLANLANAN SÜRE</th>
+                             <th className="px-5 py-4 text-center">İŞLEM</th>
+                           </tr>
+                         </thead>
+                         <tbody className="divide-y divide-white/5 text-xs text-white">
+                           {plannedDraft
+                             .filter(p => {
+                               if (plannedFilterTip !== 'TÜMÜ' && p.tip !== plannedFilterTip) return false;
+                               if (plannedSearch.trim()) {
+                                 const q = plannedSearch.trim().toLocaleLowerCase('tr-TR');
+                                 return (
+                                   p.kuyrukNo.toLocaleLowerCase('tr-TR').includes(q) ||
+                                   p.tip.toLocaleLowerCase('tr-TR').includes(q) ||
+                                   p.maintenanceType.toLocaleLowerCase('tr-TR').includes(q)
+                                 );
+                               }
+                               return true;
+                             })
+                             .map((item, idx) => {
+                               const sDate = new Date(item.startDate);
+                               const eDate = new Date(item.endDate);
+                               const diffDays = !isNaN(sDate.getTime()) && !isNaN(eDate.getTime())
+                                 ? Math.round((eDate.getTime() - sDate.getTime()) / 86400000) + 1
+                                 : 0;
+                               const weeks = Math.round(diffDays / 7);
+
+                               return (
+                                 <tr key={`${item.id}-${idx}`} className="hover:bg-orange-500/10 transition-colors">
+                                   <td className="px-5 py-3.5 text-gray-400 font-bold">{idx + 1}</td>
+                                   <td className="px-5 py-3.5">
+                                     <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 font-black text-[10px]">
+                                       {item.tip}
+                                     </span>
+                                   </td>
+                                   <td className="px-5 py-3.5 font-black text-base italic text-orange-300">{item.kuyrukNo}</td>
+                                   <td className="px-5 py-3.5 font-bold text-gray-200 min-w-[260px] max-w-md">
+                                     <textarea
+                                       rows={2}
+                                       value={item.maintenanceType}
+                                       title={item.maintenanceType}
+                                       onChange={(e) => {
+                                         const val = e.target.value;
+                                         setPlannedDraft(prev => prev.map(p => p.id === item.id ? { ...p, maintenanceType: val } : p));
+                                       }}
+                                       className="w-full bg-black/40 border border-white/10 focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white outline-none transition-colors resize-none leading-snug"
+                                     />
+                                   </td>
+                                   <td className="px-5 py-3.5 text-center font-black text-emerald-300">{formatDMY(item.startDate)}</td>
+                                   <td className="px-5 py-3.5 text-center font-black text-amber-300">{formatDMY(item.endDate)}</td>
+                                   <td className="px-5 py-3.5 text-center">
+                                     <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-200 font-black text-[10px]">
+                                       {diffDays} Gün {weeks > 0 ? `(${weeks} Hafta)` : ''}
+                                     </span>
+                                   </td>
+                                   <td className="px-5 py-3.5 text-center">
+                                     <button
+                                       type="button"
+                                       onClick={() => handleDeletePlannedItem(item.id)}
+                                       className="text-red-400 hover:text-red-300 font-black text-[10px] uppercase tracking-wider px-3 py-1 rounded-lg hover:bg-red-950/50 transition-all"
+                                     >
+                                       SİL
+                                     </button>
+                                   </td>
+                                 </tr>
+                               );
+                             })}
+                         </tbody>
+                       </table>
+                     </div>
+                   )}
+                </div>
+                {isClearPasswordModalOpen && (
+                  <div className="fixed inset-0 z-[500] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-[#052e16] w-full max-w-md p-8 rounded-3xl border border-red-500/40 shadow-2xl space-y-5">
+                      <div className="flex items-center gap-3">
+                        <div className="p-3 rounded-2xl bg-red-500/20 border border-red-500/40 text-red-400">
+                          <Trash2 className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <h3 className="text-white font-black text-lg uppercase tracking-tight">PLANLI BAKIM VERİLERİNİ TEMİZLE</h3>
+                          <p className="text-red-300 text-[10px] font-bold uppercase tracking-widest mt-0.5">
+                            "Planlı bakım tarihleri verisi" Excel sayfasındaki tüm kayıtlar silinecek
+                          </p>
+                        </div>
+                      </div>
+                      <form onSubmit={handleConfirmClearPlanned} className="space-y-4">
+                        <div>
+                          <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">
+                            ONAY ŞİFRESİ
+                          </label>
+                          <input
+                            type="password"
+                            autoFocus
+                            required
+                            placeholder="Şifreyi giriniz..."
+                            value={clearPasswordInput}
+                            onChange={(e) => {
+                              setClearPasswordInput(e.target.value);
+                              if (clearPasswordError) setClearPasswordError(null);
+                            }}
+                            className="w-full px-4 py-3 bg-black/50 border border-white/15 focus:border-red-500 rounded-xl text-white font-bold outline-none transition-all"
+                          />
+                          {clearPasswordError && (
+                            <p className="text-red-400 text-xs font-bold mt-2">{clearPasswordError}</p>
+                          )}
+                        </div>
+                        <div className="flex gap-3 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsClearPasswordModalOpen(false);
+                              setClearPasswordInput('');
+                              setClearPasswordError(null);
+                            }}
+                            disabled={isClearingPlanned}
+                            className="flex-1 py-3 rounded-xl border border-white/15 text-gray-300 hover:bg-white/10 font-black text-[11px] uppercase tracking-wider transition-all"
+                          >
+                            İPTAL
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isClearingPlanned}
+                            className="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-[11px] uppercase tracking-wider shadow-lg transition-all disabled:opacity-50"
+                          >
+                            {isClearingPlanned ? 'TEMİZLENİYOR...' : 'ŞİFRE İLE TEMİZLE'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  </div>
+                )}
             </div>
           ) : (
             <div className="flex-1 flex flex-col p-10 overflow-hidden">

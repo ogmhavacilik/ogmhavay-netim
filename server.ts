@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
+import fs from 'fs/promises';
 import { createServer as createViteServer } from 'vite';
 import { setGlobalDispatcher, Agent } from 'undici';
 
@@ -13,12 +14,79 @@ setGlobalDispatcher(new Agent({
   pipelining: 0
 }));
 
+const LOG_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwGWB0LME85vLEOmV7lideFlV4hfea388GRAxRs50pOWSGEFIb7_w7ZErIBuufg_v1vaw/exec';
+const MAIL_LOG_SHEET_ID = '1Fw-l_O3vW45_TZs9GPQ19dt_NF0LagyWez4mVBvu6Bg';
+const DATA_DIR = path.join(process.cwd(), '.data');
+const INBOX_STORE_PATH = path.join(DATA_DIR, 'inbox-logs.json');
+const PLANNED_MAINT_STORE_PATH = path.join(DATA_DIR, 'planned-maintenance.json');
+
+async function ensureDataDir() {
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+  } catch {
+    // ignore
+  }
+}
+
+async function readJsonFile<T>(filePath: string, fallback: T): Promise<T> {
+  try {
+    const content = await fs.readFile(filePath, 'utf-8');
+    const parsed = JSON.parse(content);
+    return parsed as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJsonFile(filePath: string, data: unknown): Promise<void> {
+  await ensureDataDir();
+  await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+}
+
+async function postToAppsScript(url: string, payload: Record<string, any>): Promise<{ success: boolean; data: any }> {
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(45000),
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) return { success: false, data: null };
+    const rawText = await response.text();
+    if (rawText.includes('<!DOCTYPE html>') || rawText.includes('<html')) {
+      return { success: false, data: null };
+    }
+    try {
+      const parsed = JSON.parse(rawText);
+      return { success: true, data: parsed };
+    } catch {
+      return { success: true, data: rawText };
+    }
+  } catch (err) {
+    console.warn('Apps Script request warning:', err);
+    return { success: false, data: null };
+  }
+}
+
+function getInboxSignature(item: any): string {
+  const id = String(item?.id || '').trim();
+  const k = String(item?.kuyrukNo || '').trim().toUpperCase();
+  const col = String(item?.kolon || '').trim().toUpperCase();
+  const msg = String(item?.mesaj || '').trim();
+  const t = String(item?.tarih || '').trim();
+  if (id && !id.startsWith('legacy_')) return `id:${id}`;
+  return `${t}|${k}|${col}|${msg}`;
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '20mb' }));
 
   // In-memory cache and request deduplication for read-heavy Google Apps Script endpoints
   interface CacheEntry {
@@ -42,8 +110,147 @@ async function startServer() {
     'getFileMetadata',
     'getVersionHistory',
     'getSurumGecmisi',
-    'getFileLastUpdated'
+    'getFileLastUpdated',
+    'getInboxNotifications',
+    'getPlannedMaintenance'
   ]);
+
+  // --- GELEN KUTUSU PERSISTENCE API (server.ts <-> "hava araçları durum logkayıt" -> "Gelen Kutusu" sayfası) ---
+  app.get('/api/inbox', async (_req, res) => {
+    try {
+      const localItems = await readJsonFile<any[]>(INBOX_STORE_PATH, []);
+      let remoteItems: any[] = [];
+
+      const remoteRes = await postToAppsScript(LOG_SCRIPT_URL, {
+        action: 'getInboxNotifications',
+        sheetId: MAIL_LOG_SHEET_ID
+      });
+
+      if (remoteRes.success && remoteRes.data) {
+        const d = remoteRes.data?.data ?? remoteRes.data;
+        if (Array.isArray(d)) {
+          remoteItems = d;
+        } else if (Array.isArray(d?.items)) {
+          remoteItems = d.items;
+        }
+      }
+
+      const mergedMap = new Map<string, any>();
+      [...remoteItems, ...localItems].forEach(item => {
+        if (!item || !item.mesaj) return;
+        const sig = getInboxSignature(item);
+        if (!mergedMap.has(sig)) {
+          mergedMap.set(sig, item);
+        }
+      });
+
+      const merged = Array.from(mergedMap.values()).slice(0, 500);
+      if (merged.length > localItems.length) {
+        await writeJsonFile(INBOX_STORE_PATH, merged);
+      }
+
+      res.json({ success: true, items: merged });
+    } catch (error) {
+      console.error('GET /api/inbox error:', error);
+      const localItems = await readJsonFile<any[]>(INBOX_STORE_PATH, []);
+      res.json({ success: true, items: localItems });
+    }
+  });
+
+  app.post('/api/inbox', async (req, res) => {
+    try {
+      const incoming: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (incoming.length === 0) {
+        return res.json({ success: true, savedCount: 0, sheetSynced: true });
+      }
+
+      const localItems = await readJsonFile<any[]>(INBOX_STORE_PATH, []);
+      const existingSigs = new Set(localItems.map(getInboxSignature));
+      const newlyAdded = incoming.filter(item => {
+        if (!item || !item.mesaj) return false;
+        const sig = getInboxSignature(item);
+        if (existingSigs.has(sig)) return false;
+        existingSigs.add(sig);
+        return true;
+      });
+
+      const updatedLocal = [...newlyAdded, ...localItems].slice(0, 500);
+      await writeJsonFile(INBOX_STORE_PATH, updatedLocal);
+
+      // Sync to Google Sheet ("hava araçları durum logkayıt" -> "Gelen Kutusu" sayfası)
+      const itemsToPush = newlyAdded.length > 0 ? newlyAdded : incoming;
+      const scriptRes = await postToAppsScript(LOG_SCRIPT_URL, {
+        action: 'saveInboxNotifications',
+        sheetId: MAIL_LOG_SHEET_ID,
+        sheetName: 'Gelen Kutusu',
+        items: itemsToPush
+      });
+
+      const sheetSynced = Boolean(scriptRes.success && scriptRes.data?.success !== false);
+      res.json({
+        success: true,
+        savedCount: newlyAdded.length,
+        totalCount: updatedLocal.length,
+        sheetSynced
+      });
+    } catch (error) {
+      console.error('POST /api/inbox error:', error);
+      res.status(500).json({ success: false, error: 'Gelen kutusu kaydedilirken hata oluştu.' });
+    }
+  });
+
+  // --- PLANLI BAKIM TAKİP CETVELİ PERSISTENCE API ("Planlı bakım tarihleri verisi") ---
+  const PLANNED_MAINT_SHEET_NAME = 'Planlı bakım tarihleri verisi';
+
+  app.get('/api/planned-maintenance', async (_req, res) => {
+    try {
+      const remoteRes = await postToAppsScript(LOG_SCRIPT_URL, {
+        action: 'getPlannedMaintenance',
+        sheetId: MAIL_LOG_SHEET_ID,
+        sheetName: PLANNED_MAINT_SHEET_NAME
+      });
+
+      const remoteSucceeded = Boolean(remoteRes.success && remoteRes.data && remoteRes.data.success !== false);
+      if (remoteSucceeded) {
+        const d = remoteRes.data?.data ?? remoteRes.data;
+        const remoteItems = Array.isArray(d) ? d : (Array.isArray(d?.items) ? d.items : null);
+        if (remoteItems !== null) {
+          await writeJsonFile(PLANNED_MAINT_STORE_PATH, remoteItems);
+          return res.json({ success: true, items: remoteItems, source: 'sheet' });
+        }
+      }
+
+      const localItems = await readJsonFile<any[]>(PLANNED_MAINT_STORE_PATH, []);
+      res.json({ success: true, items: localItems, source: 'cache' });
+    } catch (error) {
+      console.error('GET /api/planned-maintenance error:', error);
+      const localItems = await readJsonFile<any[]>(PLANNED_MAINT_STORE_PATH, []);
+      res.json({ success: true, items: localItems, source: 'cache' });
+    }
+  });
+
+  app.post('/api/planned-maintenance', async (req, res) => {
+    try {
+      const items: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
+      await writeJsonFile(PLANNED_MAINT_STORE_PATH, items);
+
+      const scriptRes = await postToAppsScript(LOG_SCRIPT_URL, {
+        action: 'savePlannedMaintenance',
+        sheetId: MAIL_LOG_SHEET_ID,
+        sheetName: PLANNED_MAINT_SHEET_NAME,
+        items
+      });
+
+      res.json({
+        success: true,
+        count: items.length,
+        sheetSynced: Boolean(scriptRes.success && scriptRes.data?.success !== false)
+      });
+    } catch (error) {
+      console.error('POST /api/planned-maintenance error:', error);
+      res.status(500).json({ success: false, error: 'Planlı bakım verileri kaydedilemedi.' });
+    }
+  });
 
   // Proxy endpoint for Google Apps Script
   app.post('/api/proxy', async (req, res) => {
@@ -61,7 +268,6 @@ async function startServer() {
 
     // 1. Invalidate cache on mutations or when bypassCache is requested
     if ((action && !isReadAction) || bypassCache) {
-      // Clear relevant cached entries on writes/updates or explicit force sync
       for (const key of proxyCache.keys()) {
         if (key.includes(url)) {
           proxyCache.delete(key);
@@ -72,7 +278,7 @@ async function startServer() {
     // 2. Check read cache (skipped if bypassCache is true)
     if (isReadAction && !bypassCache) {
       const cached = proxyCache.get(cacheKey);
-      const ttl = action === 'get_attendance' ? 60000 : 25000; // 60s for attendance, 25s for other reads
+      const ttl = action === 'get_attendance' ? 60000 : 25000;
       if (cached && (Date.now() - cached.timestamp < ttl)) {
         return res.status(200).json({
           success: true,
@@ -88,14 +294,14 @@ async function startServer() {
       try {
         const result = await inFlightRequests.get(cacheKey)!;
         return res.status(200).json(result);
-      } catch (err) {
+      } catch {
         // If in-flight fails, continue to execute fresh attempt
       }
     }
 
     const executeFetch = async (): Promise<{ success: boolean; data: any; status: number }> => {
       let targetUrl = url;
-      let fetchOptions: RequestInit = {
+      const fetchOptions: RequestInit = {
         redirect: 'follow',
         signal: AbortSignal.timeout(90000)
       };
@@ -122,17 +328,15 @@ async function startServer() {
       let response: Response | undefined;
       let parsedData: any = null;
 
-      // Mutations (such as insertColumn, updateAircraftData) MUST NEVER BE RETRIED to avoid duplicate insertions
       const maxAttempts = isReadAction ? 2 : 1;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           response = await fetch(targetUrl, fetchOptions);
-          
+
           if (response.ok) {
             const rawText = await response.text();
             const isHtml = rawText.includes('<!DOCTYPE html>') || rawText.includes('<html') || rawText.includes('Google Docs');
             if (isHtml) {
-              // Target is returning HTML (e.g. login/permissions/page not found). Do not retry in a loop.
               return {
                 success: false,
                 data: null,
@@ -141,17 +345,16 @@ async function startServer() {
             }
             try {
               parsedData = JSON.parse(rawText);
-            } catch (e) {
+            } catch {
               parsedData = rawText;
             }
-            break; // Success!
+            break;
           } else {
             if (response.status !== 429 && response.status >= 400 && response.status < 500) {
               break;
             }
           }
-        } catch (err: any) {
-          // Timeout or connection error
+        } catch {
           if (attempt === 2) {
             return {
               success: false,
@@ -200,8 +403,8 @@ async function startServer() {
         return res.status(200).json(result);
       }
     } catch (error: any) {
-      res.status(200).json({ 
-        success: false, 
+      res.status(200).json({
+        success: false,
         data: null,
         error: error instanceof Error ? error.message : 'Internal Server Error'
       });
@@ -217,10 +420,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    // Serve static files both at the root and at the subdirectory path
     app.use('/ogmhavay-netim', express.static(distPath));
     app.use(express.static(distPath));
-    app.get(['/ogmhavay-netim/*all', '*all'], (req, res) => {
+    app.get(['/ogmhavay-netim/*all', '*all'], (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

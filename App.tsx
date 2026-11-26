@@ -9,7 +9,8 @@ import AdminPanel from './components/AdminPanel';
 import LandingPage from './components/LandingPage';
 import DataUpdateForm from './components/DataUpdateForm';
 import GovdeSorgulaModal from './components/GovdeSorgulaModal';
-import { Aircraft, Status, SheetConfig, AppNotification, DailyStatusCode, AircraftActivity } from './types';
+import { Aircraft, Status, SheetConfig, AppNotification, DailyStatusCode, AircraftActivity, PlannedMaintenancePeriod } from './types';
+import { fetchPlannedMaintenanceFromServer, savePlannedMaintenanceToServer } from './src/services/plannedMaintenanceService';
 import { 
   BELL_SCRIPT_URL, 
   AT802_SCRIPT_URL, 
@@ -128,6 +129,60 @@ const App = () => {
     syncYoklamaData(true);
   }, []);
 
+  const [plannedMaintenance, setPlannedMaintenance] = useState<PlannedMaintenancePeriod[]>([]);
+
+  const persistInboxNotifications = useCallback(async (items: AppNotification[]) => {
+    if (!items || items.length === 0) return;
+    try {
+      await fetch('/api/inbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items })
+      });
+    } catch (err) {
+      console.warn('Inbox save error:', err);
+    }
+  }, []);
+
+  const refreshInboxFromServer = useCallback(async () => {
+    try {
+      const res = await fetch('/api/inbox');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.success && Array.isArray(data.items) && data.items.length > 0) {
+        setNotifications(prev => {
+          const map = new Map<string, AppNotification>();
+          const getSig = (n: AppNotification) => `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
+          [...prev, ...data.items].forEach((item: AppNotification) => {
+            if (!item || !item.mesaj) return;
+            const sig = getSig(item);
+            if (!map.has(sig)) map.set(sig, item);
+          });
+          return Array.from(map.values()).slice(0, 300);
+        });
+      }
+    } catch (err) {
+      console.warn('Inbox fetch error:', err);
+    }
+  }, []);
+
+  const refreshPlannedMaintenanceFromServer = useCallback(async () => {
+    const items = await fetchPlannedMaintenanceFromServer();
+    if (items !== null) {
+      setPlannedMaintenance(items);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshInboxFromServer();
+    refreshPlannedMaintenanceFromServer();
+  }, [refreshInboxFromServer, refreshPlannedMaintenanceFromServer]);
+
+  const handleSavePlannedMaintenance = useCallback(async (items: PlannedMaintenancePeriod[]): Promise<boolean> => {
+    setPlannedMaintenance(items);
+    return await savePlannedMaintenanceToServer(items);
+  }, []);
+
   const [showIntraDayModal, setShowIntraDayModal] = useState(false);
   const [selectedAircraftForIntraDay, setSelectedAircraftForIntraDay] = useState<Aircraft | null>(null);
   const [intraDayStartTime, setIntraDayStartTime] = useState('');
@@ -189,6 +244,7 @@ const App = () => {
       bakim480H?: string;
       bakimTakvimTarih?: string;
       bakim200H?: string;
+      propeller?: string;
     },
     isPastDate: boolean
   ) => {
@@ -225,6 +281,7 @@ const App = () => {
             if (updates.bakim480H !== undefined) updatedAc.bakim480H = updates.bakim480H;
             if (updates.bakimTakvimTarih !== undefined) updatedAc.bakimTakvimTarih = updates.bakimTakvimTarih;
             if (updates.bakim200H !== undefined) updatedAc.bakim200H = updates.bakim200H;
+            if (updates.propeller !== undefined) updatedAc.propeller = updates.propeller;
           }
 
           return updatedAc;
@@ -363,14 +420,14 @@ const App = () => {
         durum: 'C3:C18', 
         durumAyrintisi: 'D3:D18', 
         konum: 'E3:E18', 
-        faydaliSaat: 'V3:AI18', 
+        faydaliSaat: 'V3:AH18', 
         govdeUcusSaati: 'F3:F18',
-        aciklama: 'AL3:AL18',   
-        gelisTarihi: 'U24:V45',
-        gelisKuyrukNo: 'T24:T45',
-        bakimTakvimTarih: 'AJ3:AJ18',
+        aciklama: 'AM3:AM18',   
+        gelisTarihi: 'T24:U45',
+        gelisKuyrukNo: 'S24:S45',
+        bakimTakvimTarih: 'AI3:AI18',
         frdsTestDateMain: 'M3:M18',
-        frdsTestDateAlt: 'N3:N18'
+        frdsTestDateAlt: 'M3:M18'
       }
     },
     {
@@ -534,16 +591,18 @@ const App = () => {
       }
     }
 
-    setNotifications(prev => [{
-      id: Math.random().toString(36).substr(2, 9),
+    const manualNotif: AppNotification = {
+      id: `man_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
       platform: 'MANUEL',
       kuyrukNo: kuyrukNo,
       kolon: 'ATAMA KODU',
       oncekiDeger: '-',
       yeniDeger: newCode,
       mesaj: `${kuyrukNo} uçağı için ATAMA KODU verisi manuel olarak "${newCode}" olarak güncellendi.`,
-      tarih: new Date().toLocaleTimeString('tr-TR')
-    }, ...prev]);
+      tarih: `${now.toLocaleDateString('tr-TR')} ${now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+    };
+    setNotifications(prev => [manualNotif, ...prev].slice(0, 300));
+    persistInboxNotifications([manualNotif]);
   };
 
   const handleSyncFromExcel = useCallback((incomingData: Partial<Aircraft>[], platform: string, shouldLog: boolean = false) => {
@@ -678,9 +737,10 @@ const App = () => {
     }
 
     if (discoveredChanges.length > 0) {
-      setNotifications(prev => [...discoveredChanges, ...prev].slice(0, 100));
+      setNotifications(prev => [...discoveredChanges, ...prev].slice(0, 300));
+      persistInboxNotifications(discoveredChanges);
     }
-  }, []);
+  }, [persistInboxNotifications]);
 
   const fetchPastLogs = async () => {
     if (!LOG_SCRIPT_URL) return Promise.resolve();
@@ -1498,7 +1558,6 @@ const App = () => {
           }
         };
 
-        checkTestDate(aircraft.frdsTestDate, 'FRDS');
         checkTestDate(aircraft.motorRunDate, 'MOTOR ÇALIŞTIRMA');
       }
 
@@ -2051,6 +2110,8 @@ const App = () => {
              <ActivityGrid 
                activities={filteredActivities} 
                fleet={filteredFleet}
+               plannedMaintenance={plannedMaintenance}
+               onRefreshPlannedMaintenance={refreshPlannedMaintenanceFromServer}
                startDate={new Date(filterStartDate)} 
                endDate={new Date(filterEndDate)} 
                title={`${new Date(filterStartDate).toLocaleDateString('tr-TR')} - ${new Date(filterEndDate).toLocaleDateString('tr-TR')} FAALİYET ÇİZELGESİ`} 
@@ -2281,7 +2342,7 @@ const App = () => {
                     <div className="w-5 h-5 bg-[#fef9c3] border border-yellow-300 rounded shrink-0" />
                     <div className="text-[11px] leading-tight text-gray-700">
                       <span className="font-black text-amber-500 uppercase block font-semibold">Sarı Dolgulu Satır (İKAZ)</span>
-                      FRDS TEST ve MOTOR ÇALIŞTIRMA tarihlerinin yaklaştığını belirten ikazdır.
+                      MOTOR ÇALIŞTIRMA tarihinin yaklaştığını belirten ikazdır.
                     </div>
                   </div>
                 </div>
@@ -2311,7 +2372,21 @@ const App = () => {
           }}
         />
       )}
-      {isAdminOpen && <AdminPanel notifications={notifications} initialData={fleet} onSave={(configs, data) => handleSyncFromExcel(data, configs?.[0]?.aircraftType || 'GENEL', true)} onOverride={handleManualOverride} onSyncLogs={syncLogs} onCleanupLogs={cleanupLogs} onClose={() => setIsAdminOpen(false)} />}
+      {isAdminOpen && (
+        <AdminPanel
+          notifications={notifications}
+          initialData={fleet}
+          plannedMaintenance={plannedMaintenance}
+          onSavePlannedMaintenance={handleSavePlannedMaintenance}
+          onRefreshPlannedMaintenance={refreshPlannedMaintenanceFromServer}
+          onRefreshInbox={refreshInboxFromServer}
+          onSave={(configs, data) => handleSyncFromExcel(data, configs?.[0]?.aircraftType || 'GENEL', true)}
+          onOverride={handleManualOverride}
+          onSyncLogs={syncLogs}
+          onCleanupLogs={cleanupLogs}
+          onClose={() => setIsAdminOpen(false)}
+        />
+      )}
       
       {pendingAction && (
         <div className="fixed inset-0 z-[400] bg-black/90 backdrop-blur-xl flex items-center justify-center p-4">

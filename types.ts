@@ -70,6 +70,7 @@ export interface Aircraft {
   landings?: string;
   engineStarts?: string;
   engineFlights?: string;
+  propeller?: string;
   frdsTestDate?: string;
   motorRunDate?: string;
 
@@ -137,6 +138,7 @@ export interface SheetMapping {
   engineFlights?: string;
   starts?: string;
   flights?: string;
+  propeller?: string;
   frdsTestDate?: string;
   frdsTestDateMain?: string;
   frdsTestDateAlt?: string;
@@ -233,3 +235,17 @@ export interface AircraftCrewInfo {
   dutyLocationDetail?: string;
   isAnkaraBaseCrew?: boolean;
 }
+
+export interface PlannedMaintenancePeriod {
+  id: string;
+  kuyrukNo: string;
+  tip: string;
+  maintenanceType: string;
+  startDate: string; // YYYY-MM-DD (Inclusive, Monday of start week)
+  endDate: string;   // YYYY-MM-DD (Inclusive, Sunday of end week)
+  startWeekLabel?: string;
+  endWeekLabel?: string;
+  notes?: string;
+  updatedAt?: string;
+}
+
