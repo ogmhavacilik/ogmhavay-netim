@@ -29,7 +29,8 @@ import { MOCK_ACTIVITY_GRID } from './constants';
 import { generateFleetExcelHtml, exportTableToExcel } from './src/services/excelService';
 import { DEFAULT_INTRA_DAY_LOGS } from './src/data/defaultIntraDayLogs';
 import { LocationStatusGrid } from './components/LocationStatusGrid';
-import { X, Download, Activity, Clock } from 'lucide-react';
+import { X, Download, Activity, Clock, Printer } from 'lucide-react';
+import { printActivityGrid } from './src/services/activityPrintService';
 import { safeStorage } from './services/safeStorage';
 import { syncYoklamaData } from './services/yoklamaService';
 
@@ -180,8 +181,12 @@ const App = () => {
 
   const handleSavePlannedMaintenance = useCallback(async (items: PlannedMaintenancePeriod[]): Promise<boolean> => {
     setPlannedMaintenance(items);
-    return await savePlannedMaintenanceToServer(items);
-  }, []);
+    const saved = await savePlannedMaintenanceToServer(items);
+    if (saved) {
+      await refreshPlannedMaintenanceFromServer();
+    }
+    return saved;
+  }, [refreshPlannedMaintenanceFromServer]);
 
   const [showIntraDayModal, setShowIntraDayModal] = useState(false);
   const [selectedAircraftForIntraDay, setSelectedAircraftForIntraDay] = useState<Aircraft | null>(null);
@@ -501,6 +506,7 @@ const App = () => {
     
     const clonedTable = table.cloneNode(true) as HTMLElement;
     
+    let extraNotesSectionHtml = '';
     if (tableId === 'activity-table') {
       const legendHtml = `
         <tr><td colspan="5"></td></tr>
@@ -515,24 +521,85 @@ const App = () => {
         <tr><td style="background-color: #FF0000; color: #FFFFFF; border: 1px solid black;">KK</td><td colspan="4" style="border: 1px solid black;">KAZA KIRIM</td></tr>
         <tr><td style="background-color: #7030A0; color: #FFFFFF; border: 1px solid black;">X</td><td colspan="4" style="border: 1px solid black;">OLMADIĞI GÜNLER</td></tr>
         <tr><td style="background-color: #FFFFFF; color: #f97316; font-weight: bold; font-size: 16px; border: 1px solid black;">*</td><td colspan="4" style="border: 1px solid black;">KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)</td></tr>
+        <tr><td style="background-color: #FFEDD5; color: #9A3412; font-weight: bold; border: 1px solid black;">PLANLI</td><td colspan="4" style="border: 1px solid black;">ŞEFFAF TURUNCU: PLANLI BAKIM DÖNEMİ</td></tr>
+        <tr><td style="background-color: #DCFCE7; color: #166534; font-weight: bold; border: 1px solid black;">SAPMA</td><td colspan="4" style="border: 1px solid black;">ŞEFFAF YEŞİL: PLANLI BAKIM SAPMA GÜN ALANI</td></tr>
         <tr><td colspan="10" style="color: red; font-weight: bold;">** 3 güne kadar olan gayrı faal durumlar faaliyet oranına yansıtılmamıştır.</td></tr>
       `;
       const tbody = clonedTable.querySelector('tbody');
       if (tbody) {
         tbody.insertAdjacentHTML('beforeend', legendHtml);
       }
+
+      const deviationNotesEl = document.getElementById('planned-deviation-notes');
+      const deviationTableEl = deviationNotesEl?.querySelector('table');
+      if (deviationTableEl) {
+        const clonedDevTable = deviationTableEl.cloneNode(true) as HTMLTableElement;
+        clonedDevTable.setAttribute('style', 'border-collapse: collapse; margin-top: 12px; width: 100%;');
+        clonedDevTable.querySelectorAll('th').forEach((th) => {
+          (th as HTMLElement).setAttribute('style', 'background-color: #FFEDD5; color: #7C2D12; font-weight: bold; border: 1px solid #000000; padding: 4px 6px; text-align: left;');
+        });
+        clonedDevTable.querySelectorAll('td').forEach((td) => {
+          (td as HTMLElement).setAttribute('style', 'border: 1px solid #000000; padding: 4px 6px; text-align: left;');
+        });
+        extraNotesSectionHtml = `
+          <div style="margin-top: 14px;">
+            <p style="font-weight: bold; color: #7C2D12; margin-bottom: 4px;">PLANLI BAKIM VE SAPMA ANALİZİ NOTLARI</p>
+            ${clonedDevTable.outerHTML}
+          </div>
+        `;
+      }
     }
+
+    const isActivityExcel = tableId === 'activity-table';
+    const msoXml = isActivityExcel ? `
+      <!--[if gte mso 9]>
+      <xml>
+        <x:ExcelWorkbook>
+          <x:ExcelWorksheets>
+            <x:ExcelWorksheet>
+              <x:Name>Faaliyet Çizelgesi</x:Name>
+              <x:WorksheetOptions>
+                <x:DisplayGridlines/>
+                <x:FitToPage/>
+                <x:Print>
+                  <x:FitWidth>1</x:FitWidth>
+                  <x:FitHeight>0</x:FitHeight>
+                  <x:ValidPrinterInfo/>
+                  <x:PaperSizeIndex>9</x:PaperSizeIndex>
+                  <x:HorizontalResolution>600</x:HorizontalResolution>
+                  <x:VerticalResolution>600</x:VerticalResolution>
+                </x:Print>
+                <x:PageSetup>
+                  <x:Layout x:Orientation="Landscape"/>
+                  <x:Header x:Margin="0"/>
+                  <x:Footer x:Margin="0"/>
+                  <x:PageMargins x:Bottom="0" x:Left="0" x:Right="0" x:Top="0"/>
+                </x:PageSetup>
+              </x:WorksheetOptions>
+            </x:ExcelWorksheet>
+          </x:ExcelWorksheets>
+        </x:ExcelWorkbook>
+      </xml>
+      <![endif]-->
+    ` : '';
 
     const html = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
       <head>
         <meta charset="UTF-8">
+        ${msoXml}
         <style>
+          @page {
+            ${isActivityExcel ? 'size: A4 landscape; mso-page-orientation: landscape;' : ''}
+            margin: 0mm;
+            mso-header-margin: 0in;
+            mso-footer-margin: 0in;
+          }
           table { border-collapse: collapse; }
           th, td { border: 1px solid black; text-align: center; vertical-align: middle; }
         </style>
       </head>
-      <body>${clonedTable.outerHTML}</body>
+      <body>${clonedTable.outerHTML}${extraNotesSectionHtml}</body>
       </html>
     `;
     const url = 'data:application/vnd.ms-excel;base64,' + btoa(unescape(encodeURIComponent(html)));
@@ -2097,13 +2164,23 @@ const App = () => {
                </div>
              )}
              <div className="flex justify-between items-center mb-6 px-4">
-                <div className="flex space-x-4">
-                  <button 
+                <div className="flex flex-wrap gap-3">
+                  <button
                     onClick={() => exportTableToExcel('activity-table', `Faaliyet_Cizelgesi_${filterStartDate}_${filterEndDate}`)}
-                    className="bg-emerald-700 hover:bg-emerald-600 text-white px-6 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-xl flex items-center"
+                    className="bg-emerald-700 hover:bg-emerald-600 text-white px-6 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-xl flex items-center cursor-pointer"
                   >
                     <Download className="w-4 h-4 mr-2" />
                     EXCEL İNDİR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => printActivityGrid({
+                      title: `${new Date(filterStartDate).toLocaleDateString('tr-TR')} - ${new Date(filterEndDate).toLocaleDateString('tr-TR')} FAALİYET ÇİZELGESİ`
+                    })}
+                    className="bg-slate-800 hover:bg-slate-700 text-white px-6 py-3 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-xl flex items-center cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 mr-2" />
+                    YAZDIR
                   </button>
                 </div>
              </div>

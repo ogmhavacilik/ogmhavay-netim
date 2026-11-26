@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
-import { PlannedMaintenancePeriod } from '../../types';
+import { AircraftActivity, PlannedMaintenancePeriod } from '../../types';
 
 const TR_MONTHS: Record<string, number> = {
   OCAK: 0,
@@ -855,6 +855,14 @@ function normalizeDateString(raw: any): string {
   return s;
 }
 
+export function formatWeekLabelFromYMD(ymd: string): string {
+  const m = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const dt = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  if (isNaN(dt.getTime())) return '';
+  return `${dt.getDate()} ${TR_MONTH_NAMES[dt.getMonth()]} ${String(dt.getFullYear()).slice(-2)}`;
+}
+
 export async function fetchPlannedMaintenanceFromServer(): Promise<PlannedMaintenancePeriod[] | null> {
   try {
     const res = await fetch(`/api/planned-maintenance?t=${Date.now()}`, { cache: 'no-store' });
@@ -862,12 +870,18 @@ export async function fetchPlannedMaintenanceFromServer(): Promise<PlannedMainte
     const data = await res.json();
     if (data && data.success && Array.isArray(data.items)) {
       return data.items
-        .map((it: any) => ({
-          ...it,
-          kuyrukNo: String(it.kuyrukNo || '').trim().toUpperCase(),
-          startDate: normalizeDateString(it.startDate),
-          endDate: normalizeDateString(it.endDate)
-        }))
+        .map((it: any, idx: number) => {
+          const kuyrukNo = String(it.kuyrukNo || '').trim().toUpperCase();
+          const startDate = normalizeDateString(it.startDate);
+          const endDate = normalizeDateString(it.endDate);
+          return {
+            ...it,
+            id: String(it.id || `${kuyrukNo}_${startDate}_${endDate}_${idx}`),
+            kuyrukNo,
+            startDate,
+            endDate
+          };
+        })
         .filter((it: PlannedMaintenancePeriod) => it.kuyrukNo && it.startDate && it.endDate);
     }
     return null;
@@ -886,9 +900,282 @@ export async function savePlannedMaintenanceToServer(items: PlannedMaintenancePe
     });
     if (!res.ok) return false;
     const data = await res.json();
-    return Boolean(data && data.success);
+    return Boolean(data && data.success && data.sheetSynced !== false);
   } catch (err) {
     console.warn('Planned maintenance save error:', err);
     return false;
   }
 }
+
+export interface PlannedDeviationAnalysis {
+  period: PlannedMaintenancePeriod;
+  plannedStart: string;
+  plannedEnd: string;
+  plannedDays: number;
+  actualStart: string | null;
+  actualEnd: string | null;
+  actualDays: number;
+  isCompleted: boolean;
+  isOngoing: boolean;
+  /** Negatif: erken başlangıç (gün), Pozitif: geç başlangıç (gün), 0: tam zamanında */
+  startShiftDays: number;
+  /** Pozitif: planlı bitişten sonra sarkan gün sayısı */
+  endBeyondPlannedDays: number;
+  /** Negatif: planlı bitişten önce biten gün sayısı, Pozitif: planlı bitişi aşan gün sayısı */
+  endShiftDays: number;
+  /** Başlangıç kaymasına göre planlı süreye eşit olması gereken beklenen çıkış tarihi */
+  expectedAdjustedEnd: string | null;
+  /** Gerçek çıkış ile beklenen çıkış arasındaki fark (A_len - P_len). 0 ise eşit. */
+  sapmaFarkDays: number;
+  /** Planlı kutunun önünde veya arkasında kalan sapma yeşil flu aralıkları */
+  preDeviationRange: { start: string; end: string; days: number; type: 'early_start' | 'late_start' } | null;
+  postDeviationRange: { start: string; end: string; days: number } | null;
+  summaryText: string;
+}
+
+const MAINT_CODES = new Set(['B', 'BB', 'TBU', 'KM']);
+const FAAL_RETURN_CODES = new Set(['F', 'FY']);
+
+function parseYMDLocal(ymd: string): Date | null {
+  const m = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export function diffDaysYMD(fromYMD: string, toYMD: string): number {
+  const a = parseYMDLocal(fromYMD);
+  const b = parseYMDLocal(toYMD);
+  if (!a || !b) return 0;
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
+export function addDaysYMD(ymd: string, delta: number): string {
+  const d = parseYMDLocal(ymd);
+  if (!d) return ymd;
+  return formatYMD(addDays(d, delta));
+}
+
+function isActivityMaintenanceDay(act: AircraftActivity, dateKey: string): { isMaint: boolean; returnedToFaalSameDay: boolean } {
+  const daily = String(act.dailyStatuses?.[dateKey] || '').trim().toUpperCase();
+  if (MAINT_CODES.has(daily)) {
+    return { isMaint: true, returnedToFaalSameDay: false };
+  }
+
+  const startSt = String(act.intraDayStartStatuses?.[dateKey] || '').trim().toUpperCase();
+  const hourlyVals = Object.values(act.hourlyStatuses?.[dateKey] || {}).map(s => String(s || '').trim().toUpperCase());
+  const events = act.intraDayEvents?.[dateKey] || [];
+  const eventVals = events.map(ev => String(ev.status || '').trim().toUpperCase());
+
+  const hasMaintInDay =
+    MAINT_CODES.has(startSt) ||
+    hourlyVals.some(s => MAINT_CODES.has(s)) ||
+    eventVals.some(s => MAINT_CODES.has(s));
+
+  if (!hasMaintInDay) {
+    return { isMaint: false, returnedToFaalSameDay: false };
+  }
+
+  // Karma günde sarıdan (bakımdan) tekrar yeşile (FAAL) dönüş var mı?
+  const lastEvent = events.length > 0 ? String(events[events.length - 1].status || '').trim().toUpperCase() : '';
+  const hasFaalEnd = FAAL_RETURN_CODES.has(lastEvent) || (!MAINT_CODES.has(startSt) ? false : hourlyVals.some(s => FAAL_RETURN_CODES.has(s)));
+  return { isMaint: true, returnedToFaalSameDay: Boolean(hasFaalEnd) };
+}
+
+export function analyzePlannedMaintenanceDeviation(
+  act: AircraftActivity,
+  period: PlannedMaintenancePeriod,
+  todayYMD: string
+): PlannedDeviationAnalysis {
+  const plannedStart = period.startDate;
+  const plannedEnd = period.endDate;
+  const plannedDays = Math.max(1, diffDaysYMD(plannedStart, plannedEnd) + 1);
+
+  // Bakım bloklarını taramak için tarih aralığını belirle
+  const allKeys = Object.keys(act.dailyStatuses || {}).sort();
+  const earliestLog = allKeys[0] || plannedStart;
+  const latestLog = allKeys[allKeys.length - 1] || plannedEnd;
+
+  const scanStart = addDaysYMD(plannedStart, -45) < earliestLog ? addDaysYMD(plannedStart, -45) : earliestLog;
+  const windowEnd = addDaysYMD(plannedEnd, 45);
+  const scanEnd = windowEnd > latestLog ? (windowEnd > todayYMD ? windowEnd : todayYMD) : latestLog;
+
+  const scanStartDate = parseYMDLocal(scanStart);
+  const scanEndDate = parseYMDLocal(scanEnd);
+
+  interface MaintBlock {
+    start: string;
+    end: string;
+    days: number;
+    returnedSameDayOnEnd: boolean;
+  }
+
+  const blocks: MaintBlock[] = [];
+  if (scanStartDate && scanEndDate && scanStartDate <= scanEndDate) {
+    let cur = new Date(scanStartDate);
+    let currentBlock: MaintBlock | null = null;
+
+    while (cur <= scanEndDate) {
+      const k = formatYMD(cur);
+      const { isMaint, returnedToFaalSameDay } = isActivityMaintenanceDay(act, k);
+      if (isMaint) {
+        if (!currentBlock) {
+          currentBlock = { start: k, end: k, days: 1, returnedSameDayOnEnd: returnedToFaalSameDay };
+        } else {
+          currentBlock.end = k;
+          currentBlock.days += 1;
+          currentBlock.returnedSameDayOnEnd = returnedToFaalSameDay;
+        }
+      } else if (currentBlock) {
+        blocks.push(currentBlock);
+        currentBlock = null;
+      }
+      cur = addDays(cur, 1);
+    }
+    if (currentBlock) {
+      blocks.push(currentBlock);
+    }
+  }
+
+  // En uygun bakım bloğunu seç: önce çakışanlar, yoksa ±21 gün yakın olanlar
+  let matchedBlock: MaintBlock | null = null;
+  const overlapping = blocks.filter(b => b.start <= plannedEnd && b.end >= plannedStart);
+  if (overlapping.length > 0) {
+    overlapping.sort((a, b) => {
+      const ovA = Math.min(diffDaysYMD(plannedStart, a.end), diffDaysYMD(a.start, plannedEnd)) + 1;
+      const ovB = Math.min(diffDaysYMD(plannedStart, b.end), diffDaysYMD(b.start, plannedEnd)) + 1;
+      if (ovB !== ovA) return ovB - ovA;
+      return b.days - a.days;
+    });
+    matchedBlock = overlapping[0];
+  } else {
+    const nearWindowStart = addDaysYMD(plannedStart, -21);
+    const nearWindowEnd = addDaysYMD(plannedEnd, 21);
+    const nearby = blocks.filter(b => b.end >= nearWindowStart && b.start <= nearWindowEnd);
+    if (nearby.length > 0) {
+      nearby.sort((a, b) => {
+        if (b.days !== a.days) return b.days - a.days;
+        return Math.abs(diffDaysYMD(plannedStart, a.start)) - Math.abs(diffDaysYMD(plannedStart, b.start));
+      });
+      matchedBlock = nearby[0];
+    }
+  }
+
+  if (!matchedBlock) {
+    return {
+      period,
+      plannedStart,
+      plannedEnd,
+      plannedDays,
+      actualStart: null,
+      actualEnd: null,
+      actualDays: 0,
+      isCompleted: false,
+      isOngoing: false,
+      startShiftDays: 0,
+      endBeyondPlannedDays: 0,
+      endShiftDays: 0,
+      expectedAdjustedEnd: null,
+      sapmaFarkDays: 0,
+      preDeviationRange: null,
+      postDeviationRange: null,
+      summaryText: 'Bu planlı bakım periyodu için henüz gerçekleşen bakım (B/BB/TBU/KM) kaydı oluşmadı.'
+    };
+  }
+
+  const actualStart = matchedBlock.start;
+  const actualEnd = matchedBlock.end;
+  const actualDays = matchedBlock.days;
+
+  const nextDayKey = addDaysYMD(actualEnd, 1);
+  const nextDaily = String(act.dailyStatuses?.[nextDayKey] || '').trim().toUpperCase();
+  const isOngoing =
+    !matchedBlock.returnedSameDayOnEnd &&
+    actualEnd >= todayYMD &&
+    !FAAL_RETURN_CODES.has(nextDaily);
+  const isCompleted = !isOngoing;
+
+  const startShiftDays = diffDaysYMD(plannedStart, actualStart); // <0 erken, >0 geç
+  const endShiftDays = diffDaysYMD(plannedEnd, actualEnd); // <0 erken bitiş, >0 geç bitiş
+  const endBeyondPlannedDays = endShiftDays > 0 ? endShiftDays : 0;
+
+  // Planlanan süre korunarak başlangıç kaymasına göre olması gereken beklenen bitiş tarihi
+  const expectedAdjustedEnd = addDaysYMD(plannedEnd, startShiftDays);
+  const sapmaFarkDays = diffDaysYMD(expectedAdjustedEnd, actualEnd); // = actualDays - plannedDays
+
+  let preDeviationRange: PlannedDeviationAnalysis['preDeviationRange'] = null;
+  if (startShiftDays < 0) {
+    const absEarly = Math.abs(startShiftDays);
+    preDeviationRange = {
+      start: actualStart,
+      end: addDaysYMD(plannedStart, -1),
+      days: absEarly,
+      type: 'early_start'
+    };
+  } else if (startShiftDays > 0) {
+    const gapEnd = addDaysYMD(actualStart, -1);
+    const clampedEnd = gapEnd > plannedEnd ? plannedEnd : gapEnd;
+    const gapDays = Math.max(1, diffDaysYMD(plannedStart, clampedEnd) + 1);
+    preDeviationRange = {
+      start: plannedStart,
+      end: clampedEnd,
+      days: gapDays,
+      type: 'late_start'
+    };
+  }
+
+  let postDeviationRange: PlannedDeviationAnalysis['postDeviationRange'] = null;
+  if (endBeyondPlannedDays > 0) {
+    postDeviationRange = {
+      start: addDaysYMD(plannedEnd, 1),
+      end: actualEnd,
+      days: endBeyondPlannedDays
+    };
+  }
+
+  const startLabel =
+    startShiftDays === 0
+      ? 'Tam zamanında başladı (0 gün sapma)'
+      : startShiftDays < 0
+        ? `Planlı başlangıçtan ${Math.abs(startShiftDays)} gün erken başladı`
+        : `Planlı başlangıçtan ${startShiftDays} gün geç başladı`;
+
+  let farkLabel = '';
+  if (isOngoing) {
+    if (sapmaFarkDays > 0) {
+      farkLabel = `Planlı Bakım Fark Sapması: +${sapmaFarkDays} gün (Beklenen çıkış ${formatDMY(expectedAdjustedEnd)} tarihini aştı, bakım sürüyor)`;
+    } else {
+      farkLabel = `Beklenen çıkış ${formatDMY(expectedAdjustedEnd)} (Bakım devam ediyor: ${actualDays}/${plannedDays} gün)`;
+    }
+  } else {
+    if (sapmaFarkDays === 0) {
+      farkLabel = `Sapma Fark: 0 gün (Eşit — planlı ${plannedDays} gün süresine tam uydu)`;
+    } else if (sapmaFarkDays > 0) {
+      farkLabel = `Planlı Bakım Fark Sapması: +${sapmaFarkDays} gün (Beklenen çıkışa göre ${sapmaFarkDays} gün geç çıktı)`;
+    } else {
+      farkLabel = `Planlı Bakım Fark Sapması: ${sapmaFarkDays} gün (Beklenen çıkışa göre ${Math.abs(sapmaFarkDays)} gün erken çıktı)`;
+    }
+  }
+
+  return {
+    period,
+    plannedStart,
+    plannedEnd,
+    plannedDays,
+    actualStart,
+    actualEnd,
+    actualDays,
+    isCompleted,
+    isOngoing,
+    startShiftDays,
+    endBeyondPlannedDays,
+    endShiftDays,
+    expectedAdjustedEnd,
+    sapmaFarkDays,
+    preDeviationRange,
+    postDeviationRange,
+    summaryText: `${startLabel} • ${farkLabel}`
+  };
+}
+
+

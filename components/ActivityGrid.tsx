@@ -1,7 +1,7 @@
 
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { AircraftActivity, DailyStatusCode, Aircraft, PlannedMaintenancePeriod } from '../types';
-import { formatDMY } from '../src/services/plannedMaintenanceService';
+import { formatDMY, analyzePlannedMaintenanceDeviation, PlannedDeviationAnalysis } from '../src/services/plannedMaintenanceService';
 import { X, Clock, Calendar, Activity, Helicopter, Plane, Filter, CheckSquare, Square, EyeOff, Check, Wrench } from 'lucide-react';
 import { motion } from 'motion/react';
 
@@ -27,11 +27,22 @@ interface ActivityGridProps {
 
 const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], plannedMaintenance = [], onRefreshPlannedMaintenance, startDate, endDate, title, onExport, onDayClick, sortByCagriKodu = false, sortByFaydaliSaat = false }) => {
   const [selectedDayView, setSelectedDayView] = useState<{ activity: AircraftActivity, date: Date } | null>(null);
+  const [selectedPlannedDeviation, setSelectedPlannedDeviation] = useState<{ activity: AircraftActivity; analyses: PlannedDeviationAnalysis[] } | null>(null);
+  const karmaClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [excludedTypes, setExcludedTypes] = useState<string[]>([]);
   const [excludedTailNumbers, setExcludedTailNumbers] = useState<string[]>([]);
   const [activeTailFilterType, setActiveTailFilterType] = useState<string | null>(null);
   const [showPlannedMaintenance, setShowPlannedMaintenance] = useState<boolean>(false);
   const [isRefreshingPlanned, setIsRefreshingPlanned] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!showPlannedMaintenance || !onRefreshPlannedMaintenance) return;
+    const handleFocus = () => {
+      onRefreshPlannedMaintenance();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [showPlannedMaintenance, onRefreshPlannedMaintenance]);
 
   // Mevcut tüm hava aracı tipleri
   const availableTypes = useMemo(() => {
@@ -165,6 +176,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     isKarma: boolean;
     exemptionNote?: string;
     plannedPeriod?: PlannedMaintenancePeriod;
+    deviationAnalysis?: PlannedDeviationAnalysis;
     x: number;
     y: number;
   } | null>(null);
@@ -260,9 +272,14 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
       }
     }
 
-    const tailPeriods = plannedByTail.get(String(act.kuyrukNo || '').trim().toUpperCase()) || [];
-    const matchedPeriod = showPlannedMaintenance
-      ? tailPeriods.find(p => dateStrKey >= p.startDate && dateStrKey <= p.endDate)
+    const tailKey = String(act.kuyrukNo || '').trim().toUpperCase();
+    const tailAnalyses = plannedAnalysisByTail.get(tailKey) || [];
+    const matchedAnalysis = showPlannedMaintenance
+      ? (
+          tailAnalyses.find(a => dateStrKey >= a.plannedStart && dateStrKey <= a.plannedEnd) ||
+          tailAnalyses.find(a => a.preDeviationRange && dateStrKey >= a.preDeviationRange.start && dateStrKey <= a.preDeviationRange.end) ||
+          tailAnalyses.find(a => a.postDeviationRange && dateStrKey >= a.postDeviationRange.start && dateStrKey <= a.postDeviationRange.end)
+        )
       : undefined;
 
     setTooltip({
@@ -276,7 +293,8 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
       events,
       isKarma,
       exemptionNote,
-      plannedPeriod: matchedPeriod,
+      plannedPeriod: matchedAnalysis?.period,
+      deviationAnalysis: matchedAnalysis,
       x: e.clientX,
       y: e.clientY
     });
@@ -304,6 +322,20 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     const timer = setInterval(() => setCurrentTime(new Date()), 60000);
     return () => clearInterval(timer);
   }, []);
+
+  const plannedAnalysisByTail = useMemo(() => {
+    const map = new Map<string, PlannedDeviationAnalysis[]>();
+    if (plannedByTail.size === 0) return map;
+    const todayYMD = `${currentTime.getFullYear()}-${String(currentTime.getMonth() + 1).padStart(2, '0')}-${String(currentTime.getDate()).padStart(2, '0')}`;
+
+    filteredActivities.forEach(act => {
+      const k = String(act.kuyrukNo || '').trim().toUpperCase();
+      const periods = plannedByTail.get(k);
+      if (!periods || periods.length === 0) return;
+      map.set(k, periods.map(p => analyzePlannedMaintenanceDeviation(act, p, todayYMD)));
+    });
+    return map;
+  }, [filteredActivities, plannedByTail, currentTime]);
 
   const getDaysInRange = (start: Date, end: Date) => {
     const dates = [];
@@ -825,13 +857,29 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
 
                       const showTypeTd = groupRowSpans[idx] > 0;
                       const typeSpan = groupRowSpans[idx];
+                      const tailKeyForRow = String(act.kuyrukNo || '').trim().toUpperCase();
+                      const rowPlannedAnalyses = plannedAnalysisByTail.get(tailKeyForRow) || [];
+
+                      const handleOpenRowDeviation = () => {
+                        if (rowPlannedAnalyses.length > 0) {
+                          setSelectedPlannedDeviation({ activity: act, analyses: rowPlannedAnalyses });
+                        }
+                      };
 
                       return (
                         <tr key={idx} className={`h-7 hover:bg-gray-50 ${showTypeTd && idx > 0 ? 'border-t-2 border-t-slate-800' : ''}`}>
-                          <td className="border border-black text-center font-black px-1 text-gray-900">
+                          <td
+                            className="border border-black text-center font-black px-1 text-gray-900"
+                            onDoubleClick={handleOpenRowDeviation}
+                            title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
+                          >
                             {globalIndex}
                           </td>
-                          <td className="border border-black text-center font-bold px-1">
+                          <td
+                            className="border border-black text-center font-bold px-1 cursor-pointer"
+                            onDoubleClick={handleOpenRowDeviation}
+                            title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
+                          >
                           {act.kuyrukNo}
                           <span className="text-red-600 ml-1">
                             {(() => {
@@ -860,7 +908,13 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                             </div>
                           </td>
                         )}
-                        <td className="border border-black text-center font-bold px-1">{act.cagriKodu}</td>
+                        <td
+                          className="border border-black text-center font-bold px-1"
+                          onDoubleClick={handleOpenRowDeviation}
+                          title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
+                        >
+                          {act.cagriKodu}
+                        </td>
                         {isHourlyView ? (
                           hours.map((hour, hIdx) => {
                             const dateStrKey = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, '0')}-${String(startDate.getDate()).padStart(2, '0')}`;
@@ -919,26 +973,31 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                             // Sadece Faal başlangıç saati yazılmış ama Gayrı Faal durumu yoksa yıldız gösterilmez.
                             const isKarma = status === 'K' || (isCompletedToday && hasGayriFaalCode && hasFaalCode);
 
-                            // Planlı Bakım Takip Cetveli Eşleşmesi
-                            const tailPlannedList = showPlannedMaintenance
-                              ? (plannedByTail.get(String(act.kuyrukNo || '').trim().toUpperCase()) || [])
-                              : [];
-                            const activePlanned = tailPlannedList.find(p => dateStrKey >= p.startDate && dateStrKey <= p.endDate);
+                            // Planlı Bakım & Sapma Eşleşmesi
+                            const cellAnalyses = showPlannedMaintenance ? rowPlannedAnalyses : [];
+                            const activeAnalysis = cellAnalyses.find(a => dateStrKey >= a.plannedStart && dateStrKey <= a.plannedEnd);
+                            const activePlanned = activeAnalysis?.period;
+                            const activePreSapma = cellAnalyses.find(
+                              a => a.preDeviationRange && dateStrKey >= a.preDeviationRange.start && dateStrKey <= a.preDeviationRange.end
+                            );
+                            const activePostSapma = cellAnalyses.find(
+                              a => a.postDeviationRange && dateStrKey >= a.postDeviationRange.start && dateStrKey <= a.postDeviationRange.end
+                            );
+
+                            const prevDate = dIdx > 0 ? visibleDates[dIdx - 1] : null;
+                            const prevKey = prevDate
+                              ? `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}-${String(prevDate.getDate()).padStart(2, '0')}`
+                              : null;
+                            const nextDate = dIdx < visibleDates.length - 1 ? visibleDates[dIdx + 1] : null;
+                            const nextKey = nextDate
+                              ? `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}-${String(nextDate.getDate()).padStart(2, '0')}`
+                              : null;
 
                             let isPlannedStart = false;
                             let isPlannedEnd = false;
                             let plannedSpanCols = 0;
 
                             if (activePlanned) {
-                              const prevDate = dIdx > 0 ? visibleDates[dIdx - 1] : null;
-                              const prevKey = prevDate
-                                ? `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}-${String(prevDate.getDate()).padStart(2, '0')}`
-                                : null;
-                              const nextDate = dIdx < visibleDates.length - 1 ? visibleDates[dIdx + 1] : null;
-                              const nextKey = nextDate
-                                ? `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}-${String(nextDate.getDate()).padStart(2, '0')}`
-                                : null;
-
                               isPlannedStart = !prevKey || !(prevKey >= activePlanned.startDate && prevKey <= activePlanned.endDate);
                               isPlannedEnd = !nextKey || !(nextKey >= activePlanned.startDate && nextKey <= activePlanned.endDate);
 
@@ -957,14 +1016,81 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                               }
                             }
 
+                            // Yeşil Flu Sapma Alanı (Planlı kutunun önünde veya arkasında)
+                            const sapmaOverlayRange =
+                              (activePreSapma?.preDeviationRange && !activePlanned ? activePreSapma.preDeviationRange : null) ||
+                              (activePostSapma?.postDeviationRange ? activePostSapma.postDeviationRange : null);
+
+                            let isSapmaStart = false;
+                            let isSapmaEnd = false;
+                            let sapmaSpanCols = 0;
+                            if (sapmaOverlayRange) {
+                              isSapmaStart = !prevKey || !(prevKey >= sapmaOverlayRange.start && prevKey <= sapmaOverlayRange.end);
+                              isSapmaEnd = !nextKey || !(nextKey >= sapmaOverlayRange.start && nextKey <= sapmaOverlayRange.end);
+                              if (isSapmaStart) {
+                                let count = 1;
+                                for (let kIdx = dIdx + 1; kIdx < visibleDates.length; kIdx++) {
+                                  const dCheck = visibleDates[kIdx];
+                                  const dCheckKey = `${dCheck.getFullYear()}-${String(dCheck.getMonth() + 1).padStart(2, '0')}-${String(dCheck.getDate()).padStart(2, '0')}`;
+                                  if (dCheckKey >= sapmaOverlayRange.start && dCheckKey <= sapmaOverlayRange.end) {
+                                    count++;
+                                  } else {
+                                    break;
+                                  }
+                                }
+                                sapmaSpanCols = count;
+                              }
+                            }
+
+                            // Planlı kutu içinde geç başlangıç sapması (late_start) yeşil rozet hesabı
+                            const lateStartRange = activePreSapma?.preDeviationRange?.type === 'late_start' && activePlanned
+                              ? activePreSapma.preDeviationRange
+                              : null;
+                            let isLateStartBadgeStart = false;
+                            let lateStartSpanCols = 0;
+                            if (lateStartRange) {
+                              isLateStartBadgeStart = !prevKey || !(prevKey >= lateStartRange.start && prevKey <= lateStartRange.end);
+                              if (isLateStartBadgeStart) {
+                                let count = 1;
+                                for (let kIdx = dIdx + 1; kIdx < visibleDates.length; kIdx++) {
+                                  const dCheck = visibleDates[kIdx];
+                                  const dCheckKey = `${dCheck.getFullYear()}-${String(dCheck.getMonth() + 1).padStart(2, '0')}-${String(dCheck.getDate()).padStart(2, '0')}`;
+                                  if (dCheckKey >= lateStartRange.start && dCheckKey <= lateStartRange.end) {
+                                    count++;
+                                  } else {
+                                    break;
+                                  }
+                                }
+                                lateStartSpanCols = count;
+                              }
+                            }
+
+                            const hasDeviationContext = Boolean(activeAnalysis || activePreSapma || activePostSapma);
+
                             return (
                               <td 
                                 key={dIdx} 
                                 className={`border border-black text-center text-[10px] relative ${getStatusClass(status, isKarma)} cursor-pointer hover:opacity-80 ${dIdx === todayIndex ? 'bg-red-50/10' : ''}`} 
                                 style={getStatusStyle(status, isKarma)}
                                 onClick={() => {
-                                  if (isKarma) {
+                                  if (!isKarma) return;
+                                  if (hasDeviationContext) {
+                                    if (karmaClickTimerRef.current) clearTimeout(karmaClickTimerRef.current);
+                                    karmaClickTimerRef.current = setTimeout(() => {
+                                      setSelectedDayView({ activity: act, date: date });
+                                    }, 220);
+                                  } else {
                                     setSelectedDayView({ activity: act, date: date });
+                                  }
+                                }}
+                                onDoubleClick={(e) => {
+                                  if (karmaClickTimerRef.current) {
+                                    clearTimeout(karmaClickTimerRef.current);
+                                    karmaClickTimerRef.current = null;
+                                  }
+                                  if (rowPlannedAnalyses.length > 0 && (showPlannedMaintenance || hasDeviationContext)) {
+                                    e.stopPropagation();
+                                    setSelectedPlannedDeviation({ activity: act, analyses: rowPlannedAnalyses });
                                   }
                                 }}
                                 onMouseEnter={(e) => handleCellMouseEnter(e, act, date, status, isKarma)}
@@ -1048,20 +1174,66 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                   </div>
                                 )}
 
+                                {/* YEŞİL FLU SAPMA ALANI OVERLAY (Planlı Kutunun Önünde/Arkasında Taşan Sarı Bakım Alanı) */}
+                                {sapmaOverlayRange && (
+                                  <div
+                                    className="absolute inset-0 pointer-events-none z-[24]"
+                                    style={{
+                                      backgroundColor: 'rgba(34, 197, 94, 0.30)',
+                                      borderTop: '2.5px solid #16a34a',
+                                      borderBottom: '2.5px solid #16a34a',
+                                      borderLeft: isSapmaStart ? '3px solid #15803d' : undefined,
+                                      borderRight: isSapmaEnd ? '3px solid #15803d' : undefined,
+                                    }}
+                                  >
+                                    {isSapmaStart && sapmaSpanCols > 0 && (
+                                      <div
+                                        data-span-cols={sapmaSpanCols}
+                                        className="absolute inset-y-0 left-0 flex items-center justify-center pointer-events-none z-[36] overflow-hidden px-0.5"
+                                        style={{ width: `calc(${sapmaSpanCols * 100}% + ${(sapmaSpanCols - 1)}px)` }}
+                                      >
+                                        <span
+                                          className="px-1.5 py-0.5 rounded font-black text-[8px] leading-tight tracking-tight uppercase truncate max-w-full shadow-sm border"
+                                          style={{ backgroundColor: 'rgba(22, 163, 74, 0.90)', color: '#ffffff', borderColor: '#14532d' }}
+                                        >
+                                          {activePostSapma && !activePreSapma
+                                            ? `SAPMA: +${sapmaOverlayRange.days} GÜN`
+                                            : `SAPMA: ${sapmaOverlayRange.days} GÜN`}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
                                 {/* PLANLI BAKIM TAKİP CETVELİ ŞEFFAF TURUNCU ALAN OVERLAY */}
                                 {activePlanned && (
                                   <div
                                     className="absolute inset-0 pointer-events-none z-[25]"
                                     style={{
-                                      backgroundColor: 'rgba(249, 115, 22, 0.28)',
-                                      borderTop: '2.5px solid #ea580c',
-                                      borderBottom: '2.5px solid #ea580c',
+                                      backgroundColor: lateStartRange ? 'rgba(34, 197, 94, 0.22)' : 'rgba(249, 115, 22, 0.28)',
+                                      borderTop: lateStartRange ? '2.5px solid #16a34a' : '2.5px solid #ea580c',
+                                      borderBottom: lateStartRange ? '2.5px solid #16a34a' : '2.5px solid #ea580c',
                                       borderLeft: isPlannedStart ? '3px solid #c2410c' : undefined,
                                       borderRight: isPlannedEnd ? '3px solid #c2410c' : undefined,
                                     }}
                                   >
+                                    {isLateStartBadgeStart && lateStartRange && lateStartSpanCols > 0 && (
+                                      <div
+                                        data-span-cols={lateStartSpanCols}
+                                        className="absolute top-0 left-0 flex items-center justify-center pointer-events-none z-[37] overflow-hidden px-0.5 pt-0.5"
+                                        style={{ width: `calc(${lateStartSpanCols * 100}% + ${(lateStartSpanCols - 1)}px)` }}
+                                      >
+                                        <span
+                                          className="px-1 py-0.2 rounded font-black text-[7.5px] leading-tight uppercase truncate max-w-full shadow-sm border"
+                                          style={{ backgroundColor: 'rgba(22, 163, 74, 0.90)', color: '#ffffff', borderColor: '#14532d' }}
+                                        >
+                                          {lateStartRange.days} GÜN
+                                        </span>
+                                      </div>
+                                    )}
                                     {isPlannedStart && plannedSpanCols > 0 && (
                                       <div
+                                        data-span-cols={plannedSpanCols}
                                         className="absolute inset-y-0 left-0 flex items-center justify-center pointer-events-none z-[35] overflow-hidden px-1"
                                         style={{ width: `calc(${plannedSpanCols * 100}% + ${(plannedSpanCols - 1)}px)` }}
                                       >
@@ -1141,7 +1313,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
         </table>
       </div>
 
-      <div className="mt-8 flex flex-col px-2 bg-slate-50 p-6 rounded-3xl border border-slate-200">
+      <div id="activity-notes-section" className="mt-8 flex flex-col px-2 bg-slate-50 p-6 rounded-3xl border border-slate-200">
         <h4 className="text-sm font-black text-slate-800 mb-6 uppercase tracking-widest border-l-4 border-slate-800 pl-4">AÇIKLAMALAR VE KISALTMALAR</h4>
         
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-8">
@@ -1200,7 +1372,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
             </div>
           </div>
 
-          {/* Column 4: Karma (STAR) & Planlı Bakım */}
+          {/* Column 4: Karma (STAR) & Planlı Bakım & Sapma */}
           <div className="flex flex-col space-y-3">
             <div className="flex flex-col space-y-3">
               <div className="flex items-center space-x-3 group">
@@ -1213,7 +1385,13 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                 <div className="px-2 h-10 border-2 border-orange-600 flex items-center justify-center shadow-[2px_2px_0px_rgba(234,88,12,0.5)] group-hover:scale-105 transition-transform min-w-[40px]" style={{ backgroundColor: 'rgba(249, 115, 22, 0.28)' }}>
                    <span className="text-orange-950 text-[8px] font-black uppercase">PLANLI</span>
                 </div>
-                <div className="text-[10px] font-black text-orange-800 uppercase leading-tight">PLANLI BAKIM TAKİP ALANI<br/>(TAKVİM SAPMA KONTROLÜ)</div>
+                <div className="text-[10px] font-black text-orange-800 uppercase leading-tight">PLANLI BAKIM TAKİP ALANI<br/>(TAKVİM PLANLANAN DÖNEM)</div>
+              </div>
+              <div className="flex items-center space-x-3 group">
+                <div className="px-2 h-10 border-2 border-emerald-600 flex items-center justify-center shadow-[2px_2px_0px_rgba(22,163,74,0.5)] group-hover:scale-105 transition-transform min-w-[40px]" style={{ backgroundColor: 'rgba(34, 197, 94, 0.30)' }}>
+                   <span className="text-emerald-950 text-[8px] font-black uppercase">SAPMA</span>
+                </div>
+                <div className="text-[10px] font-black text-emerald-800 uppercase leading-tight">SAPMA GÜN ALANI<br/>(ERKEN / GEÇ BAŞLAMA &amp; UZAMA)</div>
               </div>
             </div>
           </div>
@@ -1236,6 +1414,110 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
              ** PEŞ PEŞE 3 GÜNE KADAR (1, 2, 3 GÜN) OLAN GAYRİ FAAL DURUMLAR SÖZLEŞME GEREĞİ MUAFİYET KAPSAMINDA OLUP GAYRİ FAAL ADEDİNE VE FAALİYET ORANINA YANSITILMAZ (FAAL KABUL EDİLİR). YALNIZCA PEŞ PEŞE 4 GÜN VE ÜZERİ SÜREN GAYRİ FAAL DURUMLAR BAKIM/ARIZA ADEDİNE VE GAYRİ FAAL TOPLAMINA EKLENEREK FAALİYET ORANINDAN DÜŞÜLÜR.
            </p>
         </div>
+
+        {/* PLANLI BAKIM VE SAPMA ANALİZİ NOTLARI */}
+        {showPlannedMaintenance && (() => {
+          const visibleStartKey = visibleDates.length > 0
+            ? `${visibleDates[0].getFullYear()}-${String(visibleDates[0].getMonth() + 1).padStart(2, '0')}-${String(visibleDates[0].getDate()).padStart(2, '0')}`
+            : '';
+          const visibleEndKey = visibleDates.length > 0
+            ? `${visibleDates[visibleDates.length - 1].getFullYear()}-${String(visibleDates[visibleDates.length - 1].getMonth() + 1).padStart(2, '0')}-${String(visibleDates[visibleDates.length - 1].getDate()).padStart(2, '0')}`
+            : '';
+
+          const rows: { act: AircraftActivity; analysis: PlannedDeviationAnalysis }[] = [];
+          filteredActivities.forEach(act => {
+            const k = String(act.kuyrukNo || '').trim().toUpperCase();
+            const list = plannedAnalysisByTail.get(k) || [];
+            list.forEach(a => {
+              const overlapsPlanned = !visibleStartKey || (a.plannedStart <= visibleEndKey && a.plannedEnd >= visibleStartKey);
+              const overlapsActual = a.actualStart && a.actualEnd && (!visibleStartKey || (a.actualStart <= visibleEndKey && a.actualEnd >= visibleStartKey));
+              if (overlapsPlanned || overlapsActual) {
+                rows.push({ act, analysis: a });
+              }
+            });
+          });
+
+          if (rows.length === 0) return null;
+
+          return (
+            <div id="planned-deviation-notes" className="mt-6 pt-5 border-t-2 border-orange-300">
+              <h5 className="text-xs font-black text-orange-900 uppercase tracking-widest mb-3 border-l-4 border-orange-600 pl-3">
+                PLANLI BAKIM VE SAPMA ANALİZİ NOTLARI (ÇİFT TIKLAMA İLE AYRINTILI İNCELEYEBİLİRSİNİZ)
+              </h5>
+              <div className="overflow-x-auto bg-white rounded-xl border border-slate-300">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-orange-100 text-orange-950 font-black uppercase">
+                      <th className="border border-slate-300 px-2.5 py-2">KUYRUK NO (TİP)</th>
+                      <th className="border border-slate-300 px-2.5 py-2">PLANLI BAKIM</th>
+                      <th className="border border-slate-300 px-2.5 py-2">PLANLANAN TARİH / SÜRE</th>
+                      <th className="border border-slate-300 px-2.5 py-2">GERÇEKLEŞEN BAKIM / SÜRE</th>
+                      <th className="border border-slate-300 px-2.5 py-2">SAPMA GÜN (BAŞLANGIÇ)</th>
+                      <th className="border border-slate-300 px-2.5 py-2">SAPMA FARK (ÇIKIŞ / PLANLI BAKIM FARK SAPMASI)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ act, analysis }, rIdx) => {
+                      const sapmaGunStr = !analysis.actualStart
+                        ? 'Henüz Başlamadı'
+                        : analysis.startShiftDays === 0
+                          ? '0 Gün (Zamanında)'
+                          : analysis.startShiftDays < 0
+                            ? `${Math.abs(analysis.startShiftDays)} Gün (Erken Başladı)`
+                            : `${analysis.startShiftDays} Gün (Geç Başladı)`;
+
+                      const sapmaFarkStr = !analysis.actualStart
+                        ? '—'
+                        : analysis.isOngoing
+                          ? (analysis.sapmaFarkDays > 0
+                              ? `Planlı Bakım Fark Sapması: +${analysis.sapmaFarkDays} Gün (Beklenen Çıkış: ${formatDMY(analysis.expectedAdjustedEnd || '')} - Sürüyor)`
+                              : `Beklenen Çıkış: ${formatDMY(analysis.expectedAdjustedEnd || '')} (Devam Ediyor)`)
+                          : analysis.sapmaFarkDays === 0
+                            ? `0 Gün (Eşit — Planlanan ${analysis.plannedDays} güne uygun çıktı)`
+                            : analysis.sapmaFarkDays > 0
+                              ? `Planlı Bakım Fark Sapması: +${analysis.sapmaFarkDays} Gün (Beklenen: ${formatDMY(analysis.expectedAdjustedEnd || '')})`
+                              : `Planlı Bakım Fark Sapması: ${analysis.sapmaFarkDays} Gün (Beklenen: ${formatDMY(analysis.expectedAdjustedEnd || '')})`;
+
+                      return (
+                        <tr
+                          key={`${act.kuyrukNo}-${analysis.period.id}-${rIdx}`}
+                          className="hover:bg-orange-50/60 cursor-pointer"
+                          onDoubleClick={() => setSelectedPlannedDeviation({ activity: act, analyses: plannedAnalysisByTail.get(String(act.kuyrukNo).trim().toUpperCase()) || [analysis] })}
+                        >
+                          <td className="border border-slate-300 px-2.5 py-1.5 font-black text-slate-900 whitespace-nowrap">
+                            {act.kuyrukNo} <span className="text-slate-500 font-bold">({act.tip})</span>
+                          </td>
+                          <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-orange-900">
+                            {analysis.period.maintenanceType}
+                          </td>
+                          <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-slate-700 whitespace-nowrap">
+                            {formatDMY(analysis.plannedStart)} – {formatDMY(analysis.plannedEnd)} ({analysis.plannedDays} Gün)
+                          </td>
+                          <td className="border border-slate-300 px-2.5 py-1.5 font-bold text-slate-700 whitespace-nowrap">
+                            {analysis.actualStart && analysis.actualEnd
+                              ? `${formatDMY(analysis.actualStart)} – ${formatDMY(analysis.actualEnd)} (${analysis.actualDays} Gün${analysis.isOngoing ? ' • Sürüyor' : ''})`
+                              : 'Kayıt Yok'}
+                          </td>
+                          <td className={`border border-slate-300 px-2.5 py-1.5 font-black whitespace-nowrap ${analysis.startShiftDays !== 0 && analysis.actualStart ? 'text-emerald-700 bg-emerald-50/70' : 'text-slate-600'}`}>
+                            {sapmaGunStr}
+                          </td>
+                          <td className={`border border-slate-300 px-2.5 py-1.5 font-black ${
+                            !analysis.actualStart ? 'text-slate-500'
+                              : analysis.sapmaFarkDays > 0 ? 'text-red-700 bg-red-50/70'
+                              : analysis.sapmaFarkDays < 0 ? 'text-amber-800 bg-amber-50/70'
+                              : 'text-emerald-700 bg-emerald-50/70'
+                          }`}>
+                            {sapmaFarkStr}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Hourly View Modal */}
@@ -1436,18 +1718,140 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
           </div>
         </div>
       )}
+      {/* Planlı Bakım & Sapma Analizi Çift Tık Modal */}
+      {selectedPlannedDeviation && (
+        <div
+          className="fixed inset-0 bg-black/75 backdrop-blur-md z-[9999] flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setSelectedPlannedDeviation(null)}
+        >
+          <div
+            className="bg-white rounded-[2rem] w-full max-w-3xl shadow-2xl border-4 border-orange-600 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6 bg-gradient-to-r from-orange-700 to-orange-600 text-white flex justify-between items-center">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-white/20 rounded-2xl">
+                  <Wrench className="w-7 h-7 text-white" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-black uppercase tracking-tight">
+                    PLANLI BAKIM VE SAPMA ANALİZİ
+                  </h3>
+                  <p className="text-orange-100 text-xs font-bold uppercase tracking-widest mt-0.5">
+                    {selectedPlannedDeviation.activity.kuyrukNo} • {selectedPlannedDeviation.activity.tip} {selectedPlannedDeviation.activity.cagriKodu ? `(${selectedPlannedDeviation.activity.cagriKodu})` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPlannedDeviation(null)}
+                className="p-2 hover:bg-white/20 rounded-full transition-colors"
+              >
+                <X className="w-7 h-7" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+              {selectedPlannedDeviation.analyses.map((a, idx) => (
+                <div key={`${a.period.id}-${idx}`} className="border-2 border-slate-200 rounded-2xl p-5 bg-slate-50 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                    <span className="px-3 py-1 rounded-xl bg-orange-600 text-white font-black text-xs uppercase">
+                      {a.period.maintenanceType}
+                    </span>
+                    <span className={`px-3 py-1 rounded-full text-[11px] font-black uppercase ${
+                      !a.actualStart ? 'bg-slate-200 text-slate-700'
+                        : a.isOngoing ? 'bg-amber-100 text-amber-900 border border-amber-400'
+                        : 'bg-emerald-100 text-emerald-900 border border-emerald-400'
+                    }`}>
+                      {!a.actualStart ? 'Gerçekleşen Kayıt Yok' : a.isOngoing ? 'Bakım Devam Ediyor' : 'Tamamlandı (Faale Döndü)'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="bg-orange-50 border border-orange-200 rounded-xl p-3.5">
+                      <div className="text-[10px] font-black text-orange-700 uppercase tracking-wider">PLANLANAN DÖNEM</div>
+                      <div className="font-black text-slate-900 text-sm mt-1">
+                        {formatDMY(a.plannedStart)} – {formatDMY(a.plannedEnd)}
+                      </div>
+                      <div className="text-orange-800 font-bold mt-0.5">Planlanan Süre: {a.plannedDays} Gün</div>
+                    </div>
+
+                    <div className="bg-yellow-50 border border-yellow-300 rounded-xl p-3.5">
+                      <div className="text-[10px] font-black text-amber-800 uppercase tracking-wider">GERÇEKLEŞEN BAKIM (SARI DOLGULU ALAN)</div>
+                      <div className="font-black text-slate-900 text-sm mt-1">
+                        {a.actualStart && a.actualEnd ? `${formatDMY(a.actualStart)} – ${formatDMY(a.actualEnd)}` : 'Henüz Başlamadı'}
+                      </div>
+                      <div className="text-amber-900 font-bold mt-0.5">
+                        {a.actualStart ? `Gerçek Süre: ${a.actualDays} Gün` : 'Kayıt bekleniyor'}
+                      </div>
+                    </div>
+
+                    <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3.5">
+                      <div className="text-[10px] font-black text-emerald-800 uppercase tracking-wider">SAPMA GÜN (BAŞLANGIÇ SAPMASI)</div>
+                      <div className="font-black text-emerald-900 text-base mt-1">
+                        {!a.actualStart
+                          ? '—'
+                          : a.startShiftDays === 0
+                            ? '0 Gün (Tam Zamanında)'
+                            : `${Math.abs(a.startShiftDays)} Gün (${a.startShiftDays < 0 ? 'Erken Başladı' : 'Geç Başladı'})`}
+                      </div>
+                      {a.actualStart && (
+                        <div className="text-emerald-700 text-[11px] font-bold mt-0.5">
+                          Planlı: {formatDMY(a.plannedStart)} → Gerçek: {formatDMY(a.actualStart)}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className={`border rounded-xl p-3.5 ${
+                      !a.actualStart ? 'bg-slate-100 border-slate-200'
+                        : a.sapmaFarkDays > 0 ? 'bg-red-50 border-red-300'
+                        : a.sapmaFarkDays < 0 ? 'bg-amber-50 border-amber-300'
+                        : 'bg-emerald-50 border-emerald-300'
+                    }`}>
+                      <div className="text-[10px] font-black text-slate-700 uppercase tracking-wider">SAPMA FARK (ÇIKIŞ KARŞILAŞTIRMASI)</div>
+                      <div className="font-black text-slate-900 text-base mt-1">
+                        {!a.actualStart
+                          ? '—'
+                          : a.sapmaFarkDays === 0
+                            ? '0 Gün (Eşit)'
+                            : `Planlı Bakım Fark Sapması: ${a.sapmaFarkDays > 0 ? '+' : ''}${a.sapmaFarkDays} Gün`}
+                      </div>
+                      {a.expectedAdjustedEnd && (
+                        <div className="text-slate-700 text-[11px] font-bold mt-0.5">
+                          Beklenen Çıkış: {formatDMY(a.expectedAdjustedEnd)} • Gerçek Son: {formatDMY(a.actualEnd || '')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-4 bg-slate-100 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedPlannedDeviation(null)}
+                className="px-6 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl font-black text-xs uppercase tracking-wider transition-colors"
+              >
+                KAPAT
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* FAALİYET KUTUSU BİLGİ PENCERESİ (HOVER POPUP) */}
       {tooltip && (
         <div 
           className="fixed z-[9999] pointer-events-none transition-all duration-75 ease-out"
           style={{
-            left: Math.min(Math.max(10, tooltip.x + 15), Math.max(10, window.innerWidth - 330)),
-            top: Math.min(Math.max(10, tooltip.y + 15), Math.max(10, window.innerHeight - 280)),
-            maxWidth: '320px',
+            left: Math.min(Math.max(10, tooltip.x + 15), Math.max(10, window.innerWidth - 340)),
+            top: Math.min(Math.max(10, tooltip.y + 15), Math.max(10, window.innerHeight - 320)),
+            maxWidth: '335px',
             width: 'max-content'
           }}
         >
-          <div className="bg-slate-950/95 backdrop-blur-md border-2 border-emerald-500/50 rounded-2xl shadow-2xl p-4 text-white text-xs space-y-3 ring-1 ring-black/50 min-w-[260px]">
+          <div className="bg-slate-950/95 backdrop-blur-md border-2 border-emerald-500/50 rounded-2xl shadow-2xl p-4 text-white text-xs space-y-3 ring-1 ring-black/50 min-w-[270px]">
             {/* Üst Başlık: Tarih ve Hava Aracı Bilgisi */}
             <div className="border-b border-white/10 pb-2">
               <div className="font-black text-emerald-400 text-sm tracking-wide flex items-center gap-1.5">
@@ -1474,17 +1878,45 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
               </span>
             </div>
 
-            {/* Planlı Bakım Bilgisi */}
+            {/* Planlı Bakım & Sapma Bilgisi */}
             {tooltip.plannedPeriod && (
-              <div className="p-2.5 rounded-lg text-[10px] font-bold border bg-orange-950/70 text-orange-200 border-orange-500/50 leading-snug space-y-1">
+              <div className="p-2.5 rounded-lg text-[10px] font-bold border bg-orange-950/75 text-orange-200 border-orange-500/50 leading-snug space-y-1.5">
                 <div className="flex items-center gap-1.5 text-orange-400 font-black uppercase tracking-wider">
                   <Calendar className="w-3.5 h-3.5 shrink-0" />
                   <span>PLANLI BAKIM TAKVİMİ</span>
                 </div>
                 <div className="text-white font-black">{tooltip.plannedPeriod.maintenanceType}</div>
                 <div className="text-orange-300">
-                  {formatDMY(tooltip.plannedPeriod.startDate)} – {formatDMY(tooltip.plannedPeriod.endDate)}
+                  Planlı: {formatDMY(tooltip.plannedPeriod.startDate)} – {formatDMY(tooltip.plannedPeriod.endDate)} ({tooltip.deviationAnalysis?.plannedDays || ''} Gün)
                 </div>
+                {tooltip.deviationAnalysis?.actualStart && (
+                  <>
+                    <div className="text-yellow-300">
+                      Gerçek: {formatDMY(tooltip.deviationAnalysis.actualStart)} – {formatDMY(tooltip.deviationAnalysis.actualEnd || '')} ({tooltip.deviationAnalysis.actualDays} Gün)
+                    </div>
+                    <div className="pt-1 border-t border-orange-500/30 flex flex-col gap-0.5">
+                      <div className="text-emerald-300 font-black">
+                        SAPMA GÜN: {tooltip.deviationAnalysis.startShiftDays === 0
+                          ? '0 Gün (Zamanında)'
+                          : `${Math.abs(tooltip.deviationAnalysis.startShiftDays)} Gün (${tooltip.deviationAnalysis.startShiftDays < 0 ? 'Erken Başlangıç' : 'Geç Başlangıç'})`}
+                      </div>
+                      <div className={`font-black ${
+                        tooltip.deviationAnalysis.sapmaFarkDays > 0
+                          ? 'text-red-300'
+                          : tooltip.deviationAnalysis.sapmaFarkDays < 0
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                      }`}>
+                        SAPMA FARK: {tooltip.deviationAnalysis.sapmaFarkDays === 0
+                          ? '0 Gün (Eşit)'
+                          : `${tooltip.deviationAnalysis.sapmaFarkDays > 0 ? '+' : ''}${tooltip.deviationAnalysis.sapmaFarkDays} Gün (Planlı Bakım Fark Sapması)`}
+                      </div>
+                      <div className="text-[9px] text-orange-200/80 italic">
+                        Detay için çift tıklayın
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

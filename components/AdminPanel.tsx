@@ -4,7 +4,7 @@ import { SheetConfig, Aircraft, AppNotification, DailyStatusCode, PlannedMainten
 import { fetchAircraftDataFromAppsScript, formatToHHMM, parseSingleCellToHour } from '../services/sheetService';
 import { getMailRecipients, saveMailRecipient, deleteMailRecipient, MailRecipient, sendManualEmail, testMail, setupAutoMailTrigger, setupMidnightTrigger } from '../src/services/mailService';
 import { generateFleetExcelHtml } from '../src/services/excelService';
-import { parsePlannedMaintenanceExcel, formatDMY } from '../src/services/plannedMaintenanceService';
+import { parsePlannedMaintenanceExcel, formatDMY, formatWeekLabelFromYMD } from '../src/services/plannedMaintenanceService';
 import { Calendar, Upload, Trash2, CheckCircle2, Plus, RefreshCw } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -41,6 +41,8 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Planlı Bakım Takip Cetveli State
   const [plannedDraft, setPlannedDraft] = useState<PlannedMaintenancePeriod[]>(plannedMaintenance);
+  const [hasPendingExcelUpload, setHasPendingExcelUpload] = useState(false);
+  const [hasUnsavedTableEdits, setHasUnsavedTableEdits] = useState(false);
   const [plannedSearch, setPlannedSearch] = useState('');
   const [plannedFilterTip, setPlannedFilterTip] = useState('TÜMÜ');
   const [isParsingPlanned, setIsParsingPlanned] = useState(false);
@@ -61,15 +63,82 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   });
 
   useEffect(() => {
-    setPlannedDraft(plannedMaintenance);
-  }, [plannedMaintenance]);
+    if (!hasPendingExcelUpload && !hasUnsavedTableEdits) {
+      setPlannedDraft(plannedMaintenance);
+    }
+  }, [plannedMaintenance, hasPendingExcelUpload, hasUnsavedTableEdits]);
 
   useEffect(() => {
-    if (activeSubTab === 'plannedMaintenance' && onRefreshPlannedMaintenance) {
+    if (activeSubTab !== 'plannedMaintenance' || !onRefreshPlannedMaintenance) return;
+    if (!hasPendingExcelUpload && !hasUnsavedTableEdits) {
       setIsRefreshingPlanned(true);
       onRefreshPlannedMaintenance().finally(() => setIsRefreshingPlanned(false));
     }
-  }, [activeSubTab, onRefreshPlannedMaintenance]);
+    const handleFocus = () => {
+      if (!hasPendingExcelUpload && !hasUnsavedTableEdits && !isSavingPlanned) {
+        onRefreshPlannedMaintenance();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [activeSubTab, onRefreshPlannedMaintenance, hasPendingExcelUpload, hasUnsavedTableEdits, isSavingPlanned]);
+
+  const preparePlannedRowsForSheet = (rows: PlannedMaintenancePeriod[]): PlannedMaintenancePeriod[] => {
+    const nowIso = new Date().toISOString();
+    return rows.map((it) => {
+      const kuyruk = String(it.kuyrukNo || '').trim().toUpperCase();
+      const sDate = String(it.startDate || '').trim();
+      const eDate = String(it.endDate || '').trim();
+      return {
+        ...it,
+        id: it.id || `${kuyruk}_${sDate}_${eDate}_${Date.now()}`,
+        kuyrukNo: kuyruk,
+        tip: String(it.tip || '').trim() || 'AT-802',
+        maintenanceType: String(it.maintenanceType || '').trim() || 'PLANLI BAKIM',
+        startDate: sDate,
+        endDate: eDate,
+        startWeekLabel: formatWeekLabelFromYMD(sDate) || it.startWeekLabel || '',
+        endWeekLabel: formatWeekLabelFromYMD(eDate) || it.endWeekLabel || '',
+        updatedAt: nowIso
+      };
+    });
+  };
+
+  // Doğrudan tabloda yapılan düzenlemeleri (Excel taslağı değilse) otomatik olarak "hava araçları durum logkayıt"a kaydet
+  useEffect(() => {
+    if (activeSubTab !== 'plannedMaintenance') return;
+    if (hasPendingExcelUpload || !hasUnsavedTableEdits || isSavingPlanned || isClearingPlanned) return;
+    if (!onSavePlannedMaintenance) return;
+
+    const allValid = plannedDraft.every(
+      (p) => Boolean(String(p.kuyrukNo || '').trim()) && Boolean(p.startDate) && Boolean(p.endDate) && p.endDate >= p.startDate
+    );
+    if (!allValid) return;
+
+    const timer = setTimeout(async () => {
+      const prepared = preparePlannedRowsForSheet(plannedDraft);
+      setIsSavingPlanned(true);
+      try {
+        const ok = await onSavePlannedMaintenance(prepared);
+        if (ok) {
+          setHasUnsavedTableEdits(false);
+          setPlannedStatusMsg({
+            type: 'success',
+            text: 'Tablo değişikliği "hava araçları durum logkayıt" > "Planlı bakım tarihleri verisi" sayfasına kaydedildi ve güncel veri buradan okunuyor.'
+          });
+        }
+      } finally {
+        setIsSavingPlanned(false);
+      }
+    }, 1400);
+
+    return () => clearTimeout(timer);
+  }, [activeSubTab, plannedDraft, hasPendingExcelUpload, hasUnsavedTableEdits, isSavingPlanned, isClearingPlanned, onSavePlannedMaintenance]);
+
+  const updatePlannedRowField = (id: string, patch: Partial<PlannedMaintenancePeriod>) => {
+    setPlannedDraft(prev => prev.map(p => (p.id === id ? { ...p, ...patch } : p)));
+    setHasUnsavedTableEdits(true);
+  };
 
   const handlePlannedExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -86,22 +155,12 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
         });
       } else {
         setPlannedDraft(parsed);
-        if (onSavePlannedMaintenance) {
-          setIsSavingPlanned(true);
-          const ok = await onSavePlannedMaintenance(parsed);
-          setIsSavingPlanned(false);
-          setPlannedStatusMsg({
-            type: ok ? 'success' : 'error',
-            text: ok
-              ? `${parsed.length} adet planlı bakım periyodu başarıyla çözümlendi ve kaydedildi. Faaliyet Çizelgesi üzerinden görüntüleyebilirsiniz.`
-              : `${parsed.length} adet kayıt çözümlendi ancak sunucu kaydında sorun oluştu.`
-          });
-        } else {
-          setPlannedStatusMsg({
-            type: 'success',
-            text: `${parsed.length} adet planlı bakım periyodu çözümlendi.`
-          });
-        }
+        setHasPendingExcelUpload(true);
+        setHasUnsavedTableEdits(true);
+        setPlannedStatusMsg({
+          type: 'success',
+          text: `${parsed.length} adet planlı bakım kaydı Excel'den okundu. Aşağıdaki tabloda tarih veya metin değişikliği yapıp "KAYDET VE ÇİZELGEYE AKTAR" butonuna bastığınızda "hava araçları durum logkayıt" sayfasına yazılacak ve sistem bundan sonra oradan okuyacaktır.`
+        });
       }
     } catch (err: any) {
       setPlannedStatusMsg({
@@ -116,16 +175,36 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleSavePlannedDraft = async () => {
     if (!onSavePlannedMaintenance) return;
+    const invalidRow = plannedDraft.find(
+      (p) => !String(p.kuyrukNo || '').trim() || !p.startDate || !p.endDate || p.endDate < p.startDate
+    );
+    if (invalidRow) {
+      setPlannedStatusMsg({
+        type: 'error',
+        text: `${invalidRow.kuyrukNo || 'Satır'} için geçerli Kuyruk No, Başlangıç Tarihi ve Başlangıç tarihinden küçük olmayan Bitiş Tarihi giriniz.`
+      });
+      return;
+    }
+
     setIsSavingPlanned(true);
     setPlannedStatusMsg(null);
-    const ok = await onSavePlannedMaintenance(plannedDraft);
+    const prepared = preparePlannedRowsForSheet(plannedDraft);
+    const ok = await onSavePlannedMaintenance(prepared);
     setIsSavingPlanned(false);
-    setPlannedStatusMsg({
-      type: ok ? 'success' : 'error',
-      text: ok
-        ? `${plannedDraft.length} adet planlı bakım kaydı "hava araçları durum logkayıt" -> "Planlı bakım tarihleri verisi" sayfasına kaydedildi.`
-        : 'Kaydetme sırasında bir hata oluştu.'
-    });
+
+    if (ok) {
+      setHasPendingExcelUpload(false);
+      setHasUnsavedTableEdits(false);
+      setPlannedStatusMsg({
+        type: 'success',
+        text: `${prepared.length} adet kayıt "hava araçları durum logkayıt" > "Planlı bakım tarihleri verisi" sayfasına aktarıldı. Bir sonraki Excel yüklemesine kadar sistem ve aşağıdaki tablo verileri doğrudan oradan okuyacaktır.`
+      });
+    } else {
+      setPlannedStatusMsg({
+        type: 'error',
+        text: '"hava araçları durum logkayıt" sayfasına kaydedilirken bağlantı hatası oluştu. Lütfen tekrar deneyin.'
+      });
+    }
   };
 
   const handleClearPlanned = () => {
@@ -145,6 +224,8 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     setClearPasswordError(null);
     try {
       setPlannedDraft([]);
+      setHasPendingExcelUpload(false);
+      setHasUnsavedTableEdits(false);
       let ok = true;
       if (onSavePlannedMaintenance) {
         ok = await onSavePlannedMaintenance([]);
@@ -162,7 +243,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleAddManualPlanned = () => {
+  const handleAddManualPlanned = async () => {
     const k = newManualPlanned.kuyrukNo.trim().toUpperCase();
     if (!k || !newManualPlanned.startDate || !newManualPlanned.endDate) {
       setPlannedStatusMsg({ type: 'error', text: 'Lütfen Kuyruk No, Başlangıç Tarihi ve Bitiş Tarihi giriniz.' });
@@ -179,22 +260,38 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
       maintenanceType: newManualPlanned.maintenanceType.trim() || 'PLANLI BAKIM',
       startDate: newManualPlanned.startDate,
       endDate: newManualPlanned.endDate,
+      startWeekLabel: formatWeekLabelFromYMD(newManualPlanned.startDate),
+      endWeekLabel: formatWeekLabelFromYMD(newManualPlanned.endDate),
       updatedAt: new Date().toISOString()
     };
     const next = [...plannedDraft, item];
     setPlannedDraft(next);
     setNewManualPlanned({ kuyrukNo: '', tip: 'AT-802', maintenanceType: 'YILLIK BAKIM', startDate: '', endDate: '' });
-    if (onSavePlannedMaintenance) {
-      onSavePlannedMaintenance(next);
+    if (!hasPendingExcelUpload && onSavePlannedMaintenance) {
+      setIsSavingPlanned(true);
+      const ok = await onSavePlannedMaintenance(preparePlannedRowsForSheet(next));
+      setIsSavingPlanned(false);
+      setHasUnsavedTableEdits(!ok);
+      setPlannedStatusMsg({
+        type: ok ? 'success' : 'error',
+        text: ok ? `${k} için planlı bakım dönemi "hava araçları durum logkayıt" sayfasına eklendi.` : `${k} eklendi ancak Google Sheet kaydında hata oluştu.`
+      });
+    } else {
+      setHasUnsavedTableEdits(true);
+      setPlannedStatusMsg({ type: 'success', text: `${k} taslağa eklendi. Kalıcı aktarım için "KAYDET VE ÇİZELGEYE AKTAR" butonuna basın.` });
     }
-    setPlannedStatusMsg({ type: 'success', text: `${k} için planlı bakım dönemi eklendi ve kaydedildi.` });
   };
 
-  const handleDeletePlannedItem = (id: string) => {
+  const handleDeletePlannedItem = async (id: string) => {
     const next = plannedDraft.filter(p => p.id !== id);
     setPlannedDraft(next);
-    if (onSavePlannedMaintenance) {
-      onSavePlannedMaintenance(next);
+    if (!hasPendingExcelUpload && onSavePlannedMaintenance) {
+      setIsSavingPlanned(true);
+      const ok = await onSavePlannedMaintenance(preparePlannedRowsForSheet(next));
+      setIsSavingPlanned(false);
+      setHasUnsavedTableEdits(!ok);
+    } else {
+      setHasUnsavedTableEdits(true);
     }
   };
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -784,8 +881,10 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                           onClick={async () => {
                             setIsRefreshingPlanned(true);
                             try {
+                              setHasPendingExcelUpload(false);
+                              setHasUnsavedTableEdits(false);
                               await onRefreshPlannedMaintenance();
-                              setPlannedStatusMsg({ type: 'success', text: '"Planlı bakım tarihleri verisi" sayfasından güncel kayıtlar okundu.' });
+                              setPlannedStatusMsg({ type: 'success', text: '"hava araçları durum logkayıt" > "Planlı bakım tarihleri verisi" sayfasından güncel kayıtlar okundu.' });
                             } finally {
                               setIsRefreshingPlanned(false);
                             }
@@ -812,7 +911,9 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                         type="button"
                         onClick={handleSavePlannedDraft}
                         disabled={isSavingPlanned}
-                        className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-xl flex items-center gap-2 transition-all disabled:opacity-50"
+                        className={`bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-wider shadow-xl flex items-center gap-2 transition-all disabled:opacity-50 ${
+                          (hasPendingExcelUpload || hasUnsavedTableEdits) ? 'ring-2 ring-emerald-300' : ''
+                        }`}
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>{isSavingPlanned ? 'KAYDEDİLİYOR...' : 'KAYDET VE ÇİZELGEYE AKTAR'}</span>
@@ -926,6 +1027,25 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                      </div>
                    </div>
 
+                   {/* Aktif Kaynak Durumu */}
+                   <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-black/30 border border-white/10 text-[11px]">
+                     <div className="flex items-center gap-2">
+                       <span className={`w-2.5 h-2.5 rounded-full ${hasPendingExcelUpload ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'}`} />
+                       <span className="font-black uppercase tracking-wider text-gray-300">
+                         {hasPendingExcelUpload
+                           ? 'EXCEL TASLAĞI (Aktarım Bekliyor — "KAYDET VE ÇİZELGEYE AKTAR" butonuna basın)'
+                           : 'CANLI VERİ KAYNAĞI: "hava araçları durum logkayıt" > "Planlı bakım tarihleri verisi"'}
+                       </span>
+                     </div>
+                     <span className="text-gray-400 font-bold">
+                       {isSavingPlanned
+                         ? 'Değişiklikler "hava araçları durum logkayıt" sayfasına yazılıyor...'
+                         : hasUnsavedTableEdits
+                           ? 'Tablo üzerinde düzenleme yapıldı — kaydedilmeye hazır'
+                           : 'Tablo üzerinden doğrudan tarih, metin ve kuyruk düzenlemesi yapabilirsiniz'}
+                     </span>
+                   </div>
+
                    {/* Çözümlenen Planlı Bakım Tablosu */}
                    {plannedDraft.length === 0 ? (
                      <div className="bg-black/30 border-2 border-dashed border-orange-500/30 rounded-3xl p-12 text-center space-y-3">
@@ -934,22 +1054,22 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                          Henüz Planlı Bakım Takip Cetveli Yüklenmedi
                        </div>
                        <p className="text-gray-400 text-xs max-w-xl mx-auto">
-                         Yukarıdaki <strong className="text-orange-400">EXCEL YÜKLE</strong> butonunu kullanarak bakım planlama cetvelinizi yükleyin. Sistem haftalık Pazartesi sütunlarından ve hücre birleşimlerinden her hava aracı için başlangıç ve bitiş tarihlerini otomatik çıkaracaktır.
+                         Yukarıdaki <strong className="text-orange-400">EXCEL YÜKLE</strong> butonunu kullanarak bakım planlama cetvelinizi yükleyin. Düzenlemelerden sonra <strong className="text-emerald-400">KAYDET VE ÇİZELGEYE AKTAR</strong> butonuna bastığınızda veriler kalıcı olarak "hava araçları durum logkayıt" sayfasından okunmaya devam eder.
                        </p>
                      </div>
                    ) : (
-                     <div className="bg-black/30 rounded-3xl border border-white/10 overflow-hidden">
+                     <div className="bg-black/30 rounded-3xl border border-white/10 overflow-x-auto">
                        <table className="w-full text-left border-collapse">
                          <thead className="bg-orange-950/70 text-orange-300 text-[10px] font-black uppercase tracking-widest border-b border-orange-500/30">
                            <tr>
-                             <th className="px-5 py-4">SIRA</th>
-                             <th className="px-5 py-4">HAVA ARACI TİPİ</th>
-                             <th className="px-5 py-4">KUYRUK NO</th>
-                             <th className="px-5 py-4">YAZILACAK METİN</th>
-                             <th className="px-5 py-4 text-center">BAŞLANGIÇ TARİHİ</th>
-                             <th className="px-5 py-4 text-center">BİTİŞ TARİHİ</th>
-                             <th className="px-5 py-4 text-center">PLANLANAN SÜRE</th>
-                             <th className="px-5 py-4 text-center">İŞLEM</th>
+                             <th className="px-4 py-4">SIRA</th>
+                             <th className="px-4 py-4">HAVA ARACI TİPİ</th>
+                             <th className="px-4 py-4">KUYRUK NO</th>
+                             <th className="px-4 py-4">YAZILACAK METİN</th>
+                             <th className="px-4 py-4 text-center">BAŞLANGIÇ TARİHİ</th>
+                             <th className="px-4 py-4 text-center">BİTİŞ TARİHİ</th>
+                             <th className="px-4 py-4 text-center">PLANLANAN SÜRE</th>
+                             <th className="px-4 py-4 text-center">İŞLEM</th>
                            </tr>
                          </thead>
                          <tbody className="divide-y divide-white/5 text-xs text-white">
@@ -967,42 +1087,82 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                return true;
                              })
                              .map((item, idx) => {
-                               const sDate = new Date(item.startDate);
-                               const eDate = new Date(item.endDate);
-                               const diffDays = !isNaN(sDate.getTime()) && !isNaN(eDate.getTime())
+                               const sDate = item.startDate ? new Date(`${item.startDate}T12:00:00`) : new Date(NaN);
+                               const eDate = item.endDate ? new Date(`${item.endDate}T12:00:00`) : new Date(NaN);
+                               const isDateInvalid = !item.startDate || !item.endDate || isNaN(sDate.getTime()) || isNaN(eDate.getTime()) || item.endDate < item.startDate;
+                               const diffDays = !isDateInvalid
                                  ? Math.round((eDate.getTime() - sDate.getTime()) / 86400000) + 1
                                  : 0;
                                const weeks = Math.round(diffDays / 7);
+                               const knownTypes = ['AT-802', 'Bell-429', 'T-70', 'B-360', 'C-650'];
+                               const typeOptions = knownTypes.includes(item.tip) ? knownTypes : [item.tip, ...knownTypes].filter(Boolean);
 
                                return (
-                                 <tr key={`${item.id}-${idx}`} className="hover:bg-orange-500/10 transition-colors">
-                                   <td className="px-5 py-3.5 text-gray-400 font-bold">{idx + 1}</td>
-                                   <td className="px-5 py-3.5">
-                                     <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 font-black text-[10px]">
-                                       {item.tip}
-                                     </span>
+                                 <tr key={item.id} className="hover:bg-orange-500/10 transition-colors">
+                                   <td className="px-4 py-3 text-gray-400 font-bold">{idx + 1}</td>
+                                   <td className="px-4 py-3">
+                                     <select
+                                       value={item.tip}
+                                       onChange={(e) => updatePlannedRowField(item.id, { tip: e.target.value })}
+                                       className="bg-emerald-950/70 border border-emerald-500/30 focus:border-orange-500 text-emerald-300 font-black text-[10px] rounded-lg px-2.5 py-1.5 outline-none transition-colors"
+                                     >
+                                       {typeOptions.map(t => (
+                                         <option key={t} value={t}>{t}</option>
+                                       ))}
+                                     </select>
                                    </td>
-                                   <td className="px-5 py-3.5 font-black text-base italic text-orange-300">{item.kuyrukNo}</td>
-                                   <td className="px-5 py-3.5 font-bold text-gray-200 min-w-[260px] max-w-md">
+                                   <td className="px-4 py-3">
+                                     <input
+                                       type="text"
+                                       value={item.kuyrukNo}
+                                       onChange={(e) => updatePlannedRowField(item.id, { kuyrukNo: e.target.value.toUpperCase() })}
+                                       className="w-28 bg-black/40 border border-white/10 focus:border-orange-500 rounded-lg px-2.5 py-1.5 font-black text-sm italic text-orange-300 uppercase outline-none transition-colors"
+                                     />
+                                   </td>
+                                   <td className="px-4 py-3 font-bold text-gray-200 min-w-[240px] max-w-md">
                                      <textarea
                                        rows={2}
                                        value={item.maintenanceType}
                                        title={item.maintenanceType}
-                                       onChange={(e) => {
-                                         const val = e.target.value;
-                                         setPlannedDraft(prev => prev.map(p => p.id === item.id ? { ...p, maintenanceType: val } : p));
-                                       }}
+                                       onChange={(e) => updatePlannedRowField(item.id, { maintenanceType: e.target.value })}
                                        className="w-full bg-black/40 border border-white/10 focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white outline-none transition-colors resize-none leading-snug"
                                      />
                                    </td>
-                                   <td className="px-5 py-3.5 text-center font-black text-emerald-300">{formatDMY(item.startDate)}</td>
-                                   <td className="px-5 py-3.5 text-center font-black text-amber-300">{formatDMY(item.endDate)}</td>
-                                   <td className="px-5 py-3.5 text-center">
-                                     <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-200 font-black text-[10px]">
-                                       {diffDays} Gün {weeks > 0 ? `(${weeks} Hafta)` : ''}
-                                     </span>
+                                   <td className="px-4 py-3 text-center">
+                                     <input
+                                       type="date"
+                                       value={item.startDate}
+                                       onChange={(e) => updatePlannedRowField(item.id, { startDate: e.target.value })}
+                                       title={formatDMY(item.startDate)}
+                                       className="bg-black/40 border border-white/10 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-center font-black text-xs text-emerald-300 outline-none transition-colors [color-scheme:dark]"
+                                     />
                                    </td>
-                                   <td className="px-5 py-3.5 text-center">
+                                   <td className="px-4 py-3 text-center">
+                                     <input
+                                       type="date"
+                                       value={item.endDate}
+                                       min={item.startDate || undefined}
+                                       onChange={(e) => updatePlannedRowField(item.id, { endDate: e.target.value })}
+                                       title={formatDMY(item.endDate)}
+                                       className={`bg-black/40 border rounded-lg px-2.5 py-1.5 text-center font-black text-xs outline-none transition-colors [color-scheme:dark] ${
+                                         isDateInvalid
+                                           ? 'border-red-500 text-red-300'
+                                           : 'border-white/10 focus:border-amber-500 text-amber-300'
+                                       }`}
+                                     />
+                                   </td>
+                                   <td className="px-4 py-3 text-center">
+                                     {isDateInvalid ? (
+                                       <span className="px-2.5 py-1 rounded-full bg-red-500/20 border border-red-500/40 text-red-300 font-black text-[10px]">
+                                         Geçersiz Tarih
+                                       </span>
+                                     ) : (
+                                       <span className="px-2.5 py-1 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-200 font-black text-[10px] whitespace-nowrap">
+                                         {diffDays} Gün {weeks > 0 ? `(${weeks} Hafta)` : ''}
+                                       </span>
+                                     )}
+                                   </td>
+                                   <td className="px-4 py-3 text-center">
                                      <button
                                        type="button"
                                        onClick={() => handleDeletePlannedItem(item.id)}
