@@ -132,6 +132,40 @@ const App = () => {
 
   const [plannedMaintenance, setPlannedMaintenance] = useState<PlannedMaintenancePeriod[]>([]);
 
+  const READ_INBOX_STORAGE_KEY = 'ogm_inbox_read_ids_v1';
+
+  const getNotificationKey = (n: AppNotification): string => {
+    const id = String(n.id || '').trim();
+    if (id && !id.startsWith('legacy_') && !id.startsWith('sheet_')) return `id:${id}`;
+    return `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
+  };
+
+  const getLocalReadKeys = (): Set<string> => {
+    try {
+      const raw = safeStorage.getItem(READ_INBOX_STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr.map(String));
+      }
+    } catch {
+      // ignore
+    }
+    return new Set();
+  };
+
+  const saveLocalReadKeys = (keys: Set<string>) => {
+    try {
+      const arr = Array.from(keys).slice(-800);
+      safeStorage.setItem(READ_INBOX_STORAGE_KEY, JSON.stringify(arr));
+    } catch {
+      // ignore
+    }
+  };
+
+  const unreadNotificationsCount = useMemo(() => {
+    return notifications.filter(n => !n.isRead && n.durum !== 'OKUNDU').length;
+  }, [notifications]);
+
   const persistInboxNotifications = useCallback(async (items: AppNotification[]) => {
     if (!items || items.length === 0) return;
     try {
@@ -154,6 +188,61 @@ const App = () => {
       });
     } catch (err) {
       console.warn('Inbox save error:', err);
+    }
+  }, []);
+
+  const markInboxNotificationsAsRead = useCallback(async () => {
+    let unreadIds: string[] = [];
+    const readAt = new Date().toISOString();
+
+    setNotifications(prev => {
+      const hasUnread = prev.some(n => !n.isRead && n.durum !== 'OKUNDU');
+      if (!hasUnread) return prev;
+
+      const localRead = getLocalReadKeys();
+      unreadIds = prev
+        .filter(n => !n.isRead && n.durum !== 'OKUNDU')
+        .map(n => String(n.id || '').trim())
+        .filter(Boolean);
+
+      prev.forEach(n => {
+        localRead.add(getNotificationKey(n));
+        localRead.add(`${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`);
+        if (n.id) localRead.add(`id:${String(n.id).trim()}`);
+      });
+      saveLocalReadKeys(localRead);
+
+      return prev.map(n => ({
+        ...n,
+        isRead: true,
+        durum: 'OKUNDU',
+        readAt: n.readAt || readAt
+      }));
+    });
+
+    if (unreadIds.length === 0) return;
+
+    try {
+      const res = await fetch('/api/inbox/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: unreadIds })
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) return;
+    } catch {
+      // Static host fallback
+    }
+
+    try {
+      await proxyFetch(LOG_SCRIPT_URL, {
+        action: 'markInboxNotificationsRead',
+        sheetId: MAIL_LOG_SHEET_ID,
+        sheetName: 'Gelen Kutusu',
+        ids: unreadIds
+      });
+    } catch (err) {
+      console.warn('Inbox mark-read error:', err);
     }
   }, []);
 
@@ -191,13 +280,36 @@ const App = () => {
     }
 
     if (loadedItems && loadedItems.length > 0) {
+      const localRead = getLocalReadKeys();
       setNotifications(prev => {
         const map = new Map<string, AppNotification>();
         const getSig = (n: AppNotification) => `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
         [...prev, ...loadedItems!].forEach((item: AppNotification) => {
           if (!item || !item.mesaj) return;
           const sig = getSig(item);
-          if (!map.has(sig)) map.set(sig, item);
+          const key = getNotificationKey(item);
+          const itemRead =
+            Boolean(item.isRead) ||
+            String(item.durum || '').toUpperCase() === 'OKUNDU' ||
+            localRead.has(sig) ||
+            localRead.has(key) ||
+            (item.id ? localRead.has(`id:${String(item.id).trim()}`) : false);
+
+          const existing = map.get(sig);
+          if (!existing) {
+            map.set(sig, {
+              ...item,
+              isRead: itemRead,
+              durum: itemRead ? 'OKUNDU' : 'OKUNMADI'
+            });
+          } else if (itemRead && !existing.isRead) {
+            map.set(sig, {
+              ...existing,
+              isRead: true,
+              durum: 'OKUNDU',
+              readAt: item.readAt || existing.readAt
+            });
+          }
         });
         return Array.from(map.values()).slice(0, 300);
       });
@@ -215,6 +327,12 @@ const App = () => {
     refreshInboxFromServer();
     refreshPlannedMaintenanceFromServer();
   }, [refreshInboxFromServer, refreshPlannedMaintenanceFromServer]);
+
+  useEffect(() => {
+    if (isAdminOpen) {
+      markInboxNotificationsAsRead();
+    }
+  }, [isAdminOpen, markInboxNotificationsAsRead]);
 
   const handleSavePlannedMaintenance = useCallback(async (items: PlannedMaintenancePeriod[]): Promise<boolean> => {
     setPlannedMaintenance(items);
@@ -286,7 +404,10 @@ const App = () => {
       bakim480H?: string;
       bakimTakvimTarih?: string;
       bakim200H?: string;
-      propeller?: string;
+      acTT?: string;
+      landings?: string;
+      engineStarts?: string;
+      engineFlights?: string;
     },
     isPastDate: boolean
   ) => {
@@ -323,7 +444,10 @@ const App = () => {
             if (updates.bakim480H !== undefined) updatedAc.bakim480H = updates.bakim480H;
             if (updates.bakimTakvimTarih !== undefined) updatedAc.bakimTakvimTarih = updates.bakimTakvimTarih;
             if (updates.bakim200H !== undefined) updatedAc.bakim200H = updates.bakim200H;
-            if (updates.propeller !== undefined) updatedAc.propeller = updates.propeller;
+            if (updates.acTT !== undefined) updatedAc.acTT = updates.acTT;
+            if (updates.landings !== undefined) updatedAc.landings = updates.landings;
+            if (updates.engineStarts !== undefined) updatedAc.engineStarts = updates.engineStarts;
+            if (updates.engineFlights !== undefined) updatedAc.engineFlights = updates.engineFlights;
           }
 
           return updatedAc;
@@ -703,7 +827,9 @@ const App = () => {
       oncekiDeger: '-',
       yeniDeger: newCode,
       mesaj: `${kuyrukNo} uçağı için ATAMA KODU verisi manuel olarak "${newCode}" olarak güncellendi.`,
-      tarih: `${now.toLocaleDateString('tr-TR')} ${now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+      tarih: `${now.toLocaleDateString('tr-TR')} ${now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`,
+      isRead: false,
+      durum: 'OKUNMADI'
     };
     setNotifications(prev => [manualNotif, ...prev].slice(0, 300));
     persistInboxNotifications([manualNotif]);
@@ -754,7 +880,9 @@ const App = () => {
                 oncekiDeger: oldVal, 
                 yeniDeger: newVal,
                 mesaj: `${existing.kuyrukNo} uçağı için ${colLabel} verisi ${oldVal} → ${newVal} olarak değiştirilmiştir.`,
-                tarih: timestamp
+                tarih: timestamp,
+                isRead: false,
+                durum: 'OKUNMADI'
               });
             }
           });
@@ -2091,12 +2219,12 @@ const App = () => {
             </div>
             <button 
               onClick={handleAdminClick} 
-              className={`relative px-6 sm:px-8 py-4 sm:py-4 rounded-[2rem] font-black text-[10px] sm:text-[11px] border-2 uppercase tracking-[0.1em] sm:tracking-[0.3em] transition-all shadow-lg flex items-center justify-center w-full sm:w-auto ${notifications.length > 0 ? 'bg-red-900 border-red-500 text-white animate-pulse shadow-[0_0_20px_rgba(239,68,68,0.4)]' : 'bg-[#021a0c] hover:bg-emerald-900 text-white border-emerald-800/50'}`}
+              className={`relative px-6 sm:px-8 py-4 sm:py-4 rounded-[2rem] font-black text-[10px] sm:text-[11px] border-2 uppercase tracking-[0.1em] sm:tracking-[0.3em] transition-all shadow-lg flex items-center justify-center w-full sm:w-auto ${unreadNotificationsCount > 0 ? 'bg-red-900 border-red-500 text-white animate-pulse shadow-[0_0_20px_rgba(239,68,68,0.4)]' : 'bg-[#021a0c] hover:bg-emerald-900 text-white border-emerald-800/50'}`}
             >
               YÖNETİM & GELEN KUTUSU
-              {notifications.length > 0 && (
+              {unreadNotificationsCount > 0 && (
                 <div className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-black w-7 h-7 rounded-full flex items-center justify-center shadow-xl border-2 border-[#052e16] animate-bounce">
-                  {notifications.length}
+                  {unreadNotificationsCount}
                 </div>
               )}
             </button>
@@ -2332,7 +2460,22 @@ const App = () => {
 
                     return filteredFleet.map((a, i) => {
                       const isKazaKirim = a.assignedCode === 'KK' || (a.durumAyrintisi && a.durumAyrintisi.toUpperCase().includes('KAZA KIRIM'));
-                      const hasOplAlert = a.oplAlerts && a.oplAlerts.length > 0 && !isKazaKirim;
+                      const isAT802InMaintenance = a.tip === 'AT-802' && (() => {
+                        const ayrUpper = String(a.durumAyrintisi || '')
+                          .toLocaleUpperCase('tr-TR')
+                          .replace(/İ/g, 'I')
+                          .trim();
+                        return (
+                          ayrUpper.includes('BAKIM') ||
+                          ayrUpper.includes('KABUL MUAYENE') ||
+                          ayrUpper.includes('TEKNIK BULTEN') ||
+                          ayrUpper === 'B' ||
+                          ayrUpper === 'BB' ||
+                          ayrUpper === 'TBU' ||
+                          ayrUpper === 'KM'
+                        );
+                      })();
+                      const hasOplAlert = a.oplAlerts && a.oplAlerts.length > 0 && !isKazaKirim && !isAT802InMaintenance;
                       const isWeeklyAlertOnly = hasOplAlert && a.oplAlerts!.every(al => al.includes('haftalık') || al.includes('Haftalık'));
                       const isFaal = String(a.durum).toUpperCase().includes("FAAL") && !String(a.durum).toUpperCase().includes("GAYRİ") && !String(a.durum).toUpperCase().includes("GAYRI");
                       const showTypeTd = rowSpans[i] > 0;
@@ -2466,26 +2609,31 @@ const App = () => {
         </div>
       )}
 
-      {selectedAircraft && (
-        <AircraftDetailModal 
-          aircraft={selectedAircraft} 
-          activities={activities}
-          envanterLog={envanterLog}
-          onClose={() => setSelectedAircraft(null)} 
-          onEdit={() => {
-            requireAuth(selectedAircraft.tip, () => {
-              setSelectedAircraft(null);
-              setCurrentView('update');
-            });
-          }}
-          onViewLogs={(openLogs) => {
-            requireAuth(selectedAircraft.tip, openLogs);
-          }}
-          onViewHistory={(openHistory) => {
-            requireAuth(selectedAircraft.tip, openHistory);
-          }}
-        />
-      )}
+      {selectedAircraft && (() => {
+        const liveSelectedAircraft =
+          fleet.find(f => String(f.kuyrukNo).trim().toUpperCase() === String(selectedAircraft.kuyrukNo).trim().toUpperCase()) ||
+          selectedAircraft;
+        return (
+          <AircraftDetailModal 
+            aircraft={liveSelectedAircraft} 
+            activities={activities}
+            envanterLog={envanterLog}
+            onClose={() => setSelectedAircraft(null)} 
+            onEdit={() => {
+              requireAuth(liveSelectedAircraft.tip, () => {
+                setSelectedAircraft(null);
+                setCurrentView('update');
+              });
+            }}
+            onViewLogs={(openLogs) => {
+              requireAuth(liveSelectedAircraft.tip, openLogs);
+            }}
+            onViewHistory={(openHistory) => {
+              requireAuth(liveSelectedAircraft.tip, openHistory);
+            }}
+          />
+        );
+      })()}
       {isAdminOpen && (
         <AdminPanel
           notifications={notifications}
@@ -2494,6 +2642,7 @@ const App = () => {
           onSavePlannedMaintenance={handleSavePlannedMaintenance}
           onRefreshPlannedMaintenance={refreshPlannedMaintenanceFromServer}
           onRefreshInbox={refreshInboxFromServer}
+          onMarkInboxRead={markInboxNotificationsAsRead}
           onSave={(configs, data) => handleSyncFromExcel(data, configs?.[0]?.aircraftType || 'GENEL', true)}
           onOverride={handleManualOverride}
           onSyncLogs={syncLogs}

@@ -1094,14 +1094,118 @@ function doPost(e) {
         var destRange = targetSheet.getRange(1, 6, totalCopyRows, 1);
         sourceRange.copyTo(destRange, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
 
+        // KRİTİK DÜZELTME: PASTE_FORMAT önceki F (şimdi G) sütunundaki eski yeşil dolguları (#bbf7d0) yeni F sütununa taşır!
+        // Değişmeyen satırların iki kez boyanmasını önlemek için 6..endInputRow aralığının dolgusunu baştan sıfırla.
+        if (endInputRow >= 6) {
+          targetSheet.getRange(6, 6, endInputRow - 6 + 1, 1).setBackground(null);
+        }
+
         // 3. Sütun genişliğini ayarla
         var oldColWidth = targetSheet.getColumnWidth(7);
         if (oldColWidth > 0) {
           targetSheet.setColumnWidth(6, oldColWidth);
         }
 
-        // 4. Eski sütundaki (G sütunu, index 7) değerleri oku
+        // 4. Eski sütundaki (G sütunu, index 7) ham değerleri, görünen metinleri ve formülleri oku
+        var sheetTz = ss.getSpreadsheetTimeZone() || "Europe/Istanbul";
+        var oldRawVals = targetSheet.getRange(1, 7, totalCopyRows, 1).getValues();
         var oldDisplayVals = targetSheet.getRange(1, 7, totalCopyRows, 1).getDisplayValues();
+        var oldFormulas = targetSheet.getRange(1, 7, totalCopyRows, 1).getFormulas();
+
+        function parseBakimDateHelper(val) {
+          if (val === undefined || val === null || val === "") return null;
+          if (val instanceof Date && !isNaN(val.getTime())) {
+            var iso = Utilities.formatDate(val, sheetTz, "yyyy-MM-dd");
+            var pts = iso.split("-");
+            return { y: parseInt(pts[0], 10), m: parseInt(pts[1], 10), d: parseInt(pts[2], 10), ymd: iso };
+          }
+          if (typeof val === "number" && val > 30000 && val < 70000) {
+            var dt = new Date((val - 25569) * 86400 * 1000);
+            var yS = dt.getUTCFullYear();
+            var mS = dt.getUTCMonth() + 1;
+            var dS = dt.getUTCDate();
+            return {
+              y: yS, m: mS, d: dS,
+              ymd: yS + "-" + ("0" + mS).slice(-2) + "-" + ("0" + dS).slice(-2)
+            };
+          }
+          var s = String(val).trim();
+          if (!s || s === "-" || s.indexOf(":") !== -1) return null;
+
+          // ISO (2026-11-18 veya 2026-11-18T...)
+          if (/^\d{4}-\d{1,2}-\d{1,2}/.test(s)) {
+            var isoPart = s.split("T")[0].split("-");
+            var yI = parseInt(isoPart[0], 10), mI = parseInt(isoPart[1], 10), dI = parseInt(isoPart[2], 10);
+            if (yI >= 1900 && mI >= 1 && mI <= 12 && dI >= 1 && dI <= 31) {
+              return { y: yI, m: mI, d: dI, ymd: yI + "-" + ("0" + mI).slice(-2) + "-" + ("0" + dI).slice(-2) };
+            }
+          }
+
+          // 3 parçalı tarih (./-) — "082/26" gibi 2 parçalı O.T kodları tarih sayılmaz
+          var match = s.match(/^(\d{1,4})([\/\.\-])(\d{1,4})\2(\d{2,4})$/);
+          if (!match) return null;
+
+          var p1 = parseInt(match[1], 10);
+          var sep = match[2];
+          var p2 = parseInt(match[3], 10);
+          var p3 = parseInt(match[4], 10);
+          if (p3 < 100) p3 += 2000;
+
+          var day = p1, month = p2, year = p3;
+          if (p1 > 1000) {
+            year = p1; month = p2; day = p3;
+          } else if (sep === ".") {
+            if (p2 > 12 && p1 <= 12) { month = p1; day = p2; }
+            else { day = p1; month = p2; }
+          } else if (sep === "/") {
+            if (p1 > 12) { day = p1; month = p2; }
+            else if (p2 > 12) { month = p1; day = p2; }
+            else { month = p1; day = p2; } // US e-tablo M/D/YYYY standardı
+          } else {
+            if (p1 > 12) { day = p1; month = p2; }
+            else { month = p1; day = p2; }
+          }
+
+          if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1900) {
+            return {
+              y: year, m: month, d: day,
+              ymd: year + "-" + ("0" + month).slice(-2) + "-" + ("0" + day).slice(-2)
+            };
+          }
+          return null;
+        }
+
+        function areBakimValuesEquivalent(valNew, oldDisp, oldRaw) {
+          if (valNew === undefined || valNew === null || String(valNew).trim() === "") return true;
+          var newStr = String(valNew).trim();
+          var oldStr = String(oldDisp === undefined || oldDisp === null ? "" : oldDisp).trim();
+          if (newStr === oldStr) return true;
+
+          // Tarih denkliği kontrolü (örn: "17.09.2026" === "9/17/2026")
+          var dNew = parseBakimDateHelper(valNew);
+          var dOld = (oldRaw instanceof Date) ? parseBakimDateHelper(oldRaw) : (parseBakimDateHelper(oldStr) || parseBakimDateHelper(oldRaw));
+          if (dNew && dOld) {
+            return dNew.ymd === dOld.ymd;
+          }
+
+          // Saat:Dakika denkliği (örn: "0:00" === "00:00")
+          var durA = newStr.match(/^(\d+):(\d{1,2})$/);
+          var durB = oldStr.match(/^(\d+):(\d{1,2})$/);
+          if (durA && durB) {
+            return parseInt(durA[1], 10) === parseInt(durB[1], 10) && parseInt(durA[2], 10) === parseInt(durB[2], 10);
+          }
+
+          // Salt sayı denkliği
+          if (newStr.indexOf("/") === -1 && newStr.indexOf("-") === -1 && newStr.indexOf(":") === -1 &&
+              oldStr.indexOf("/") === -1 && oldStr.indexOf("-") === -1 && oldStr.indexOf(":") === -1) {
+            var numRe = /^-?\d+([.,]\d+)?$/;
+            if (numRe.test(newStr) && numRe.test(oldStr)) {
+              return parseFloat(newStr.replace(",", ".")) === parseFloat(oldStr.replace(",", "."));
+            }
+          }
+
+          return false;
+        }
 
         // 5. Yeni F sütunu başlıkları ve Eski F sütunu başlığı (Before)
         targetSheet.getRange(1, 6).setValue(oldDisplayVals[0][0]);
@@ -1112,46 +1216,54 @@ function doPost(e) {
         targetSheet.getRange(4, 7).setValue("Before");
 
         // F5: Tarih
+        var f5Cell = targetSheet.getRange(5, 6);
         if (inputs["5"] !== undefined && inputs["5"] !== "") {
-          targetSheet.getRange(5, 6).setValue(inputs["5"]);
-        } else {
-          targetSheet.getRange(5, 6).setValue(oldDisplayVals[4][0]);
-        }
-
-        // Değişen satırların tespiti
-        var actualChangedRows = {};
-        if (Array.isArray(changedRows)) {
-          for (var c = 0; c < changedRows.length; c++) {
-            actualChangedRows[String(changedRows[c])] = true;
+          var f5Date = parseBakimDateHelper(inputs["5"]);
+          if (f5Date) {
+            f5Cell.setValue(new Date(f5Date.y, f5Date.m - 1, f5Date.d));
+          } else {
+            f5Cell.setValue(inputs["5"]);
           }
+        } else {
+          f5Cell.setValue(oldRawVals[4] ? oldRawVals[4][0] : oldDisplayVals[4][0]);
+        }
+        if (String(f5Cell.getBackground() || "").toLowerCase() === "#bbf7d0") {
+          f5Cell.setBackground(null);
         }
 
         // F6'dan endInputRow'a (O.T satırı dahil) kadar kullanıcı verilerini yaz.
-        // YENİ EKLENEN F SÜTUNUNDA DEĞİŞEN VERİNİN SADECE O SATIRIN DOLGUSU "YEŞİL" (#bbf7d0) OLSUN!
+        // KURAL: Bir önceki F sütununa (Before / G) göre gerçekten DEĞİŞEN satırlara yeşil dolgu (#bbf7d0) verilir;
+        // değişmeyen satırların verisi birebir korunur ve ASLA yeşil dolgu yapılmaz.
         for (var r = 6; r <= endInputRow; r++) {
           var valToWrite = inputs[String(r)] !== undefined ? inputs[String(r)] : inputs[r];
           var oldCellVal = oldDisplayVals[r - 1] ? oldDisplayVals[r - 1][0] : "";
+          var oldRawVal = oldRawVals[r - 1] ? oldRawVals[r - 1][0] : oldCellVal;
+          var oldFormula = (oldFormulas[r - 1] && oldFormulas[r - 1][0]) ? oldFormulas[r - 1][0] : "";
 
           var isChanged = false;
-          if (actualChangedRows[String(r)] || actualChangedRows[r]) {
-            isChanged = true;
-          } else if (valToWrite !== undefined && valToWrite !== null && String(valToWrite).trim() !== "" && String(valToWrite).trim() !== String(oldCellVal).trim()) {
-            isChanged = true;
+          if (valToWrite !== undefined && valToWrite !== null && String(valToWrite).trim() !== "") {
+            if (!areBakimValuesEquivalent(valToWrite, oldCellVal, oldRawVal)) {
+              isChanged = true;
+            }
           }
 
-          if (valToWrite === undefined || valToWrite === null || valToWrite === "") {
-            valToWrite = oldCellVal;
-          }
-          if (valToWrite !== undefined && valToWrite !== null) {
-            targetSheet.getRange(r, 6).setValue(valToWrite);
-          }
-
-          // Kullanıcı kuralı: Sadece değişen satırın dolgusu yeşil olsun!
+          var destCell = targetSheet.getRange(r, 6);
           if (isChanged) {
-            targetSheet.getRange(r, 6).setBackground("#bbf7d0"); // Yeşil dolgu
+            var parsedNewDate = parseBakimDateHelper(valToWrite);
+            if (parsedNewDate) {
+              destCell.setValue(new Date(parsedNewDate.y, parsedNewDate.m - 1, parsedNewDate.d));
+            } else {
+              destCell.setValue(valToWrite);
+            }
+            destCell.setBackground("#bbf7d0"); // Yalnızca değişen satıra yeşil dolgu
           } else {
-            // Değişmeyen satırda yeşil dolgu olmasın (varsayılan)
-            targetSheet.getRange(r, 6).setBackground(null);
+            // Değişmeyen satır: Eski F (Before / G) ham değerini veya formülünü koru, dolguyu temizle
+            if (oldFormula) {
+              targetSheet.getRange(r, 7).copyTo(destCell, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+            } else {
+              destCell.setValue(oldRawVal);
+            }
+            destCell.setBackground(null); // Değişmeyen satıra asla yeşil dolgu yok!
           }
 
           // Kural: Yalnızca motorSicakRow'a kadar olan (O.T hariç) ve verisi değişen satırlarda TSN (C sütunu) formülü güncellenir

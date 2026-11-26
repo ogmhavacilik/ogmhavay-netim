@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Aircraft, Status, DailyStatusCode } from '../types';
-import { updateAircraftData, fetchAircraftSpecificData, analyzeStatus, updatePastEnvanterLog, formatGovdeHour, parseSingleCellToHour, proxyFetch, fetchAT802BakimTakipData, updateAT802BakimTakipData, calculateLiveTSNValue, formatTSNDateDisplay, AT802BakimTakipData } from '../services/sheetService';
+import { updateAircraftData, fetchAircraftSpecificData, analyzeStatus, updatePastEnvanterLog, formatGovdeHour, parseSingleCellToHour, proxyFetch, fetchAT802BakimTakipData, updateAT802BakimTakipData, calculateLiveTSNValue, formatTSNDateDisplay, areBakimTakipValuesEqual, AT802BakimTakipData } from '../services/sheetService';
 import { LOG_SCRIPT_URL, MAIL_LOG_SHEET_ID, MOCK_AIRCRAFT, AT802_SCRIPT_URL, BELL_SCRIPT_URL, T70_SCRIPT_URL, B360_SCRIPT_URL, C650_SCRIPT_URL } from '../constants';
 import { safeStorage } from '../services/safeStorage';
 import { cleanDescription } from '../services/cleanUtils';
@@ -40,7 +40,10 @@ interface DataUpdateFormProps {
       bakim480H?: string;
       bakimTakvimTarih?: string;
       bakim200H?: string;
-      propeller?: string;
+      acTT?: string;
+      landings?: string;
+      engineStarts?: string;
+      engineFlights?: string;
     },
     isPastDate: boolean
   ) => void;
@@ -176,7 +179,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     landings: '',
     starts: '',
     flights: '',
-    propeller: '',
     frdsTest: '',
     motorCalisma: ''
   });
@@ -422,8 +424,12 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       const userVal = bakimTakipInputs[r.rowIndex];
       const origVal = r.currentVal || '';
 
-      // Değer değişti mi kontrolü (kullanıcı yeni bir değer girmiş veya değiştirmiş)
-      if (userVal !== undefined && userVal.trim() !== '' && userVal.trim() !== origVal.trim()) {
+      // Değer gerçekten değişti mi kontrolü (tarih formatı veya saat sıfırı farkları değişim sayılmaz)
+      if (
+        userVal !== undefined &&
+        userVal.trim() !== '' &&
+        !areBakimTakipValuesEqual(userVal, origVal, r.isDate)
+      ) {
         changedRows.push(r.rowIndex);
 
         // O.T satırında TSN formülü (C sütunu) yoktur, bu nedenle sadece normal bakım satırlarında formül oluşturulur
@@ -456,14 +462,15 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     try {
       const { changedRows, updatedFormulas } = bakimTakipRowFormulas;
 
-      // Satır 6'dan maxBakimRowIndex'e kadar olan verileri filtrele ve gönder
+      // Sadece F5 tarihini ve gerçekten değişen satırları (changedRows) gönder;
+      // değişmeyen satırlar e-tablodaki orijinal F (Before -> G) değerini korur ve asla yeşil dolgu almaz.
       const inputsToSend: Record<number, string> = {};
       if (bakimTakipInputs[5]) inputsToSend[5] = bakimTakipInputs[5];
-      for (let r = 6; r <= maxBakimRowIndex; r++) {
-        if (bakimTakipInputs[r] !== undefined && bakimTakipInputs[r] !== null) {
+      changedRows.forEach(r => {
+        if (r >= 6 && r <= maxBakimRowIndex && bakimTakipInputs[r] !== undefined && bakimTakipInputs[r] !== null) {
           inputsToSend[r] = bakimTakipInputs[r];
         }
-      }
+      });
 
       const result = await updateAT802BakimTakipData(
         targetScriptUrl,
@@ -591,7 +598,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
         landings: at802Data.landings,
         starts: at802Data.starts,
         flights: at802Data.flights,
-        propeller: at802Data.propeller,
         frdsTest: at802Data.frdsTest,
         motorCalisma: at802Data.motorCalisma,
         konum: formData.konum,
@@ -864,7 +870,12 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
               bakim480H: formData.bakim480H,
               bakimTakvimTarih: formData.bakimTakvimTarih,
               bakim200H: formData.bakim200H,
-              propeller: finalData.propeller
+              ...(selectedAircraft.tip === 'AT-802' ? {
+                acTT: at802Data.acTT,
+                landings: at802Data.landings,
+                engineStarts: at802Data.starts,
+                engineFlights: at802Data.flights
+              } : {})
             },
             false
           );
@@ -979,7 +990,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
             landings: logEntry?.landings || selectedAircraft.landings || '',
             starts: '',
             flights: '',
-            propeller: selectedAircraft.propeller || '',
             frdsTest: formatForDateInput(selectedAircraft.frdsTestDate),
             motorCalisma: formatForDateInput(selectedAircraft.motorRunDate),
           });
@@ -1016,7 +1026,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
             landings: selectedAircraft.landings || '',
             starts: selectedAircraft.engineStarts || '',
             flights: selectedAircraft.engineFlights || '',
-            propeller: selectedAircraft.propeller || '',
             frdsTest: formatForDateInput(selectedAircraft.frdsTestDate),
             motorCalisma: formatForDateInput(selectedAircraft.motorRunDate),
           });
@@ -1032,7 +1041,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                   landings: res.data.landings || selectedAircraft.landings || prev.landings || '',
                   starts: res.data.starts || selectedAircraft.engineStarts || prev.starts || '',
                   flights: res.data.flights || selectedAircraft.engineFlights || prev.flights || '',
-                  propeller: res.data.propeller || selectedAircraft.propeller || prev.propeller || '',
                   frdsTest: formatForDateInput(res.data.frdsTest || selectedAircraft.frdsTestDate),
                   motorCalisma: formatForDateInput(res.data.motorCalisma || selectedAircraft.motorRunDate)
                 }));
@@ -1569,10 +1577,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                                 <div className={`space-y-2${disabledClass}`}>
                                   <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">ENGINE FLIGHTS</label>
                                   <input disabled={isPastDate} type="text" value={at802Data.flights} onChange={e => setAt802Data({...at802Data, flights: e.target.value})} className="w-full bg-white text-black border-2 border-transparent rounded-xl px-4 py-3 font-bold focus:border-emerald-500 outline-none transition-all" />
-                                </div>
-                                <div className={`space-y-2${disabledClass}`}>
-                                  <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">PROPELLER</label>
-                                  <input disabled={isPastDate} type="text" value={at802Data.propeller} onChange={e => setAt802Data({...at802Data, propeller: e.target.value})} className="w-full bg-white text-black border-2 border-transparent rounded-xl px-4 py-3 font-bold focus:border-emerald-500 outline-none transition-all" />
                                 </div>
                               </div>
                             </div>
@@ -2132,7 +2136,6 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                     landings: '',
                     starts: '',
                     flights: '',
-                    propeller: '',
                     frdsTest: '',
                     motorCalisma: ''
                   });

@@ -19,6 +19,7 @@ interface AdminPanelProps {
   onSavePlannedMaintenance?: (items: PlannedMaintenancePeriod[]) => Promise<boolean>;
   onRefreshPlannedMaintenance?: () => Promise<void>;
   onRefreshInbox?: () => Promise<void>;
+  onMarkInboxRead?: () => void;
 }
 
 const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -32,9 +33,19 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   plannedMaintenance = [],
   onSavePlannedMaintenance,
   onRefreshPlannedMaintenance,
-  onRefreshInbox
+  onRefreshInbox,
+  onMarkInboxRead
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'notifications' | 'override' | 'automail' | 'plannedMaintenance'>('notifications');
+
+  useEffect(() => {
+    if (activeSubTab === 'notifications' && onMarkInboxRead) {
+      const hasUnread = notifications.some(n => !n.isRead && n.durum !== 'OKUNDU');
+      if (hasUnread) {
+        onMarkInboxRead();
+      }
+    }
+  }, [activeSubTab, notifications, onMarkInboxRead]);
   const [isCleaningLogs, setIsCleaningLogs] = useState(false);
   const [previewData, setPreviewData] = useState<any[]>(initialData);
   const [isLoading, setIsLoading] = useState(false);
@@ -630,7 +641,12 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
               <span className="text-[10px] font-black text-gray-700 uppercase tracking-[0.4em] block mb-6 ml-2">CANLI DENETİM</span>
               <button onClick={() => setActiveSubTab('notifications')} className={`w-full flex items-center justify-between px-6 py-5 rounded-[2rem] font-black text-[11px] uppercase tracking-widest transition-all ${activeSubTab === 'notifications' ? 'bg-emerald-600 text-white shadow-xl' : 'text-gray-500 hover:text-white'}`}>
                 <span>GELEN KUTUSU</span>
-                {notifications.length > 0 && <span className="bg-red-500 text-white text-[9px] w-6 h-6 rounded-full flex items-center justify-center">{notifications.length}</span>}
+                {(() => {
+                  const unreadCount = notifications.filter(n => !n.isRead && n.durum !== 'OKUNDU').length;
+                  return unreadCount > 0 ? (
+                    <span className="bg-red-500 text-white text-[9px] w-6 h-6 rounded-full flex items-center justify-center">{unreadCount}</span>
+                  ) : null;
+                })()}
               </button>
             </div>
             
@@ -696,12 +712,14 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">KUYRUK NO / TİP</th>
                                <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">KOLON / ALAN</th>
                                <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">DEĞİŞİM</th>
-                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest">GÜNCELLEME VE ANALİZ DETAYI</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest border-r border-emerald-800">GÜNCELLEME VE ANALİZ DETAYI</th>
+                               <th className="px-6 py-5 font-black text-[11px] uppercase tracking-widest text-center">DURUM</th>
                              </tr>
                            </thead>
                            <tbody className="divide-y divide-white/10">
                              {notifications.map((n, idx) => {
                                const isAssignment = n.kolon === 'ANALİZ / ÇİZELGE' || n.kolon === 'ATAMA KODU';
+                               const isRead = Boolean(n.isRead) || String(n.durum || '').toUpperCase() === 'OKUNDU';
                                return (
                                  <tr 
                                    key={`${n.id}-${idx}`} 
@@ -730,6 +748,15 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                      <div className={`p-3.5 rounded-2xl text-white text-sm font-medium italic border transition-all ${isAssignment ? 'bg-orange-500/10 border-orange-500/20' : 'bg-black/20 border-white/5'}`}>
                                         {n.mesaj}
                                      </div>
+                                   </td>
+                                   <td className="px-6 py-5 text-center whitespace-nowrap">
+                                     <span className={`inline-flex items-center px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border ${
+                                       isRead
+                                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                         : 'bg-red-500/20 text-red-300 border-red-500/40 animate-pulse'
+                                     }`}>
+                                       {isRead ? 'OKUNDU' : 'OKUNMADI'}
+                                     </span>
                                    </td>
                                  </tr>
                                );

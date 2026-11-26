@@ -14,7 +14,7 @@ setGlobalDispatcher(new Agent({
   pipelining: 0
 }));
 
-const LOG_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwGWB0LME85vLEOmV7lideFlV4hfea388GRAxRs50pOWSGEFIb7_w7ZErIBuufg_v1vaw/exec';
+const LOG_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbymmFuas7Bfc5pMa4GkQGmPvS-9H1NNTK0Z0rrr-pMNSOLaz9fjPgBEL9LmmMYTNDYKMw/exec';
 const MAIL_LOG_SHEET_ID = '1Fw-l_O3vW45_TZs9GPQ19dt_NF0LagyWez4mVBvu6Bg';
 const DATA_DIR = path.join(process.cwd(), '.data');
 const INBOX_STORE_PATH = path.join(DATA_DIR, 'inbox-logs.json');
@@ -139,8 +139,21 @@ async function startServer() {
       [...remoteItems, ...localItems].forEach(item => {
         if (!item || !item.mesaj) return;
         const sig = getInboxSignature(item);
-        if (!mergedMap.has(sig)) {
-          mergedMap.set(sig, item);
+        const itemIsRead = Boolean(item.isRead) || String(item.durum || '').toUpperCase() === 'OKUNDU';
+        const existing = mergedMap.get(sig);
+        if (!existing) {
+          mergedMap.set(sig, {
+            ...item,
+            isRead: itemIsRead,
+            durum: itemIsRead ? 'OKUNDU' : 'OKUNMADI'
+          });
+        } else if (itemIsRead && !existing.isRead) {
+          mergedMap.set(sig, {
+            ...existing,
+            isRead: true,
+            durum: 'OKUNDU',
+            readAt: item.readAt || existing.readAt
+          });
         }
       });
 
@@ -166,13 +179,22 @@ async function startServer() {
 
       const localItems = await readJsonFile<any[]>(INBOX_STORE_PATH, []);
       const existingSigs = new Set(localItems.map(getInboxSignature));
-      const newlyAdded = incoming.filter(item => {
-        if (!item || !item.mesaj) return false;
-        const sig = getInboxSignature(item);
-        if (existingSigs.has(sig)) return false;
-        existingSigs.add(sig);
-        return true;
-      });
+      const newlyAdded = incoming
+        .filter(item => {
+          if (!item || !item.mesaj) return false;
+          const sig = getInboxSignature(item);
+          if (existingSigs.has(sig)) return false;
+          existingSigs.add(sig);
+          return true;
+        })
+        .map(item => {
+          const itemIsRead = Boolean(item.isRead) || String(item.durum || '').toUpperCase() === 'OKUNDU';
+          return {
+            ...item,
+            isRead: itemIsRead,
+            durum: itemIsRead ? 'OKUNDU' : 'OKUNMADI'
+          };
+        });
 
       const updatedLocal = [...newlyAdded, ...localItems].slice(0, 500);
       await writeJsonFile(INBOX_STORE_PATH, updatedLocal);
@@ -196,6 +218,44 @@ async function startServer() {
     } catch (error) {
       console.error('POST /api/inbox error:', error);
       res.status(500).json({ success: false, error: 'Gelen kutusu kaydedilirken hata oluştu.' });
+    }
+  });
+
+  app.post('/api/inbox/read', async (req, res) => {
+    try {
+      const ids: string[] | undefined = Array.isArray(req.body?.ids) && req.body.ids.length > 0
+        ? req.body.ids.map((id: unknown) => String(id).trim()).filter(Boolean)
+        : undefined;
+      const idSet = ids ? new Set(ids) : null;
+      const readAt = new Date().toISOString();
+
+      const localItems = await readJsonFile<any[]>(INBOX_STORE_PATH, []);
+      let updatedCount = 0;
+      const updatedLocal = localItems.map(item => {
+        const matches = !idSet || idSet.has(String(item?.id || '').trim());
+        if (matches && !item?.isRead) {
+          updatedCount++;
+          return { ...item, isRead: true, durum: 'OKUNDU', readAt };
+        }
+        return item;
+      });
+      await writeJsonFile(INBOX_STORE_PATH, updatedLocal);
+
+      const scriptRes = await postToAppsScript(LOG_SCRIPT_URL, {
+        action: 'markInboxNotificationsRead',
+        sheetId: MAIL_LOG_SHEET_ID,
+        sheetName: 'Gelen Kutusu',
+        ids: ids || []
+      });
+
+      res.json({
+        success: true,
+        updatedCount,
+        sheetSynced: Boolean(scriptRes.success && scriptRes.data?.success !== false)
+      });
+    } catch (error) {
+      console.error('POST /api/inbox/read error:', error);
+      res.status(500).json({ success: false, error: 'Gelen kutusu okundu olarak işaretlenemedi.' });
     }
   });
 

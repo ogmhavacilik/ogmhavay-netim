@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Aircraft, Status, OPLItem, AircraftActivity } from '../types';
 import LogRecordsModal from './LogRecordsModal';
 import MaintenanceHistoryModal from './MaintenanceHistoryModal';
-import { fetchOPLData, formatToHHMM } from '../services/sheetService';
+import { fetchOPLData, fetchAircraftSpecificData, formatToHHMM } from '../services/sheetService';
 import { cleanDescription } from '../services/cleanUtils';
 import { getAircraftCrew, addYoklamaListener, syncYoklamaData, isYoklamaSyncInProgress, hasLiveYoklamaSynced } from '../services/yoklamaService';
 import { Users, Wrench, MapPin, RefreshCw, Sparkles, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
@@ -45,6 +45,37 @@ const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({ aircraft, act
   const isT70 = aircraft.tip === 'T-70';
   const isB360OrC650 = aircraft.tip === 'B-360' || aircraft.tip === 'C-650';
   const isAT802 = aircraft.tip === 'AT-802';
+
+  const [liveAT802Tech, setLiveAT802Tech] = useState<{
+    acTT?: string;
+    engineStarts?: string;
+    landings?: string;
+    engineFlights?: string;
+    propeller?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isAT802 || !aircraft.appsScriptUrl || !aircraft.sheetId) {
+      setLiveAT802Tech(null);
+      return;
+    }
+    let cancelled = false;
+    fetchAircraftSpecificData(aircraft.appsScriptUrl, aircraft.sheetId, aircraft.kuyrukNo)
+      .then((res) => {
+        if (cancelled || !res?.success || !res.data) return;
+        setLiveAT802Tech({
+          acTT: res.data.acTT || undefined,
+          engineStarts: res.data.starts || res.data.engineStarts || undefined,
+          landings: res.data.landings || undefined,
+          engineFlights: res.data.flights || res.data.engineFlights || undefined,
+          propeller: res.data.propeller || undefined,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAT802, aircraft.appsScriptUrl, aircraft.sheetId, aircraft.kuyrukNo]);
 
   const formatDate = (dateStr: string | undefined) => {
     if (!dateStr || dateStr === '-') return '-';
@@ -286,6 +317,26 @@ const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({ aircraft, act
                         <div className="flex justify-between items-center text-[13px]">
                           <span className="text-gray-400 font-black uppercase tracking-widest">KONUM:</span>
                           <span className="font-black text-gray-900 uppercase">{aircraft.konum}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[13px]">
+                          <span className="text-gray-400 font-black uppercase tracking-widest">AC TT:</span>
+                          <span className="font-black text-gray-800">{liveAT802Tech?.acTT || aircraft.acTT || '-'}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[13px]">
+                          <span className="text-gray-400 font-black uppercase tracking-widest">ENGINE STARTS:</span>
+                          <span className="font-black text-gray-800">{liveAT802Tech?.engineStarts || aircraft.engineStarts || '-'}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[13px]">
+                          <span className="text-gray-400 font-black uppercase tracking-widest">LANDINGS:</span>
+                          <span className="font-black text-gray-800">{liveAT802Tech?.landings || aircraft.landings || '-'}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[13px]">
+                          <span className="text-gray-400 font-black uppercase tracking-widest">ENGINE FLIGHTS:</span>
+                          <span className="font-black text-gray-800">{liveAT802Tech?.engineFlights || aircraft.engineFlights || '-'}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[13px]">
+                          <span className="text-gray-400 font-black uppercase tracking-widest">PROPELLER:</span>
+                          <span className="font-black text-gray-800">{liveAT802Tech?.propeller || aircraft.propeller || '-'}</span>
                         </div>
 
                         <div className="border border-red-50 rounded-xl overflow-hidden mt-4">

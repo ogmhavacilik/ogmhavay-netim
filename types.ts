@@ -175,6 +175,9 @@ export interface AppNotification {
   oncekiDeger: string;
   yeniDeger: string;
   kolon: string;
+  isRead?: boolean;
+  durum?: 'OKUNDU' | 'OKUNMADI' | string;
+  readAt?: string;
 }
 
 export interface SnapshotPreview {

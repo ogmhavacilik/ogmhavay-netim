@@ -1162,7 +1162,8 @@ export function analyzePlannedMaintenanceDeviation(
 
   // Planlanan süre korunarak başlangıç kaymasına göre olması gereken beklenen bitiş tarihi
   const expectedAdjustedEnd = addDaysYMD(plannedEnd, startShiftDays);
-  const sapmaFarkDays = diffDaysYMD(expectedAdjustedEnd, actualEnd); // = actualDays - plannedDays
+  // Gerçekleşen süre planlanandan az ise ekip hızlı çıkarmıştır -> POZİTİF (+), fazla ise NEGATİF (-)
+  const sapmaFarkDays = diffDaysYMD(actualEnd, expectedAdjustedEnd); // = plannedDays - actualDays
 
   let preDeviationRange: PlannedDeviationAnalysis['preDeviationRange'] = null;
   if (startShiftDays < 0) {
@@ -1203,8 +1204,8 @@ export function analyzePlannedMaintenanceDeviation(
 
   let farkLabel = '';
   if (isOngoing) {
-    if (sapmaFarkDays > 0) {
-      farkLabel = `Planlı Bakım Fark Sapması: +${sapmaFarkDays} gün (Beklenen çıkış ${formatDMY(expectedAdjustedEnd)} tarihini aştı, bakım sürüyor)`;
+    if (sapmaFarkDays < 0) {
+      farkLabel = `Planlı Bakım Fark Sapması: ${sapmaFarkDays} gün (Beklenen çıkış ${formatDMY(expectedAdjustedEnd)} tarihini ${Math.abs(sapmaFarkDays)} gün aştı, bakım sürüyor)`;
     } else {
       farkLabel = `Beklenen çıkış ${formatDMY(expectedAdjustedEnd)} (Bakım devam ediyor: ${actualDays}/${plannedDays} gün)`;
     }
@@ -1212,9 +1213,9 @@ export function analyzePlannedMaintenanceDeviation(
     if (sapmaFarkDays === 0) {
       farkLabel = `Sapma Fark: 0 gün (Eşit — planlı ${plannedDays} gün süresine tam uydu)`;
     } else if (sapmaFarkDays > 0) {
-      farkLabel = `Planlı Bakım Fark Sapması: +${sapmaFarkDays} gün (Beklenen çıkışa göre ${sapmaFarkDays} gün geç çıktı)`;
+      farkLabel = `Planlı Bakım Fark Sapması: +${sapmaFarkDays} gün (Planlanandan ${sapmaFarkDays} gün erken/hızlı çıktı)`;
     } else {
-      farkLabel = `Planlı Bakım Fark Sapması: ${sapmaFarkDays} gün (Beklenen çıkışa göre ${Math.abs(sapmaFarkDays)} gün erken çıktı)`;
+      farkLabel = `Planlı Bakım Fark Sapması: ${sapmaFarkDays} gün (Planlanandan ${Math.abs(sapmaFarkDays)} gün geç çıktı)`;
     }
   }
 

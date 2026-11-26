@@ -1469,8 +1469,8 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                       const sapmaFarkStr = !analysis.actualStart
                         ? '—'
                         : analysis.isOngoing
-                          ? (analysis.sapmaFarkDays > 0
-                              ? `Planlı Bakım Fark Sapması: +${analysis.sapmaFarkDays} Gün (Beklenen Çıkış: ${formatDMY(analysis.expectedAdjustedEnd || '')} - Sürüyor)`
+                          ? (analysis.sapmaFarkDays < 0
+                              ? `Planlı Bakım Fark Sapması: ${analysis.sapmaFarkDays} Gün (Beklenen Çıkış: ${formatDMY(analysis.expectedAdjustedEnd || '')} - Sürüyor)`
                               : `Beklenen Çıkış: ${formatDMY(analysis.expectedAdjustedEnd || '')} (Devam Ediyor)`)
                           : analysis.sapmaFarkDays === 0
                             ? `0 Gün (Eşit — Planlanan ${analysis.plannedDays} güne uygun çıktı)`
@@ -1503,8 +1503,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                           </td>
                           <td className={`border border-slate-300 px-2.5 py-1.5 font-black ${
                             !analysis.actualStart ? 'text-slate-500'
-                              : analysis.sapmaFarkDays > 0 ? 'text-red-700 bg-red-50/70'
-                              : analysis.sapmaFarkDays < 0 ? 'text-amber-800 bg-amber-50/70'
+                              : analysis.sapmaFarkDays < 0 ? 'text-red-700 bg-red-50/70'
                               : 'text-emerald-700 bg-emerald-50/70'
                           }`}>
                             {sapmaFarkStr}
@@ -1804,12 +1803,19 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
 
                     <div className={`border rounded-xl p-3.5 ${
                       !a.actualStart ? 'bg-slate-100 border-slate-200'
-                        : a.sapmaFarkDays > 0 ? 'bg-red-50 border-red-300'
-                        : a.sapmaFarkDays < 0 ? 'bg-amber-50 border-amber-300'
+                        : a.sapmaFarkDays < 0 ? 'bg-red-50 border-red-300'
                         : 'bg-emerald-50 border-emerald-300'
                     }`}>
-                      <div className="text-[10px] font-black text-slate-700 uppercase tracking-wider">SAPMA FARK (ÇIKIŞ KARŞILAŞTIRMASI)</div>
-                      <div className="font-black text-slate-900 text-base mt-1">
+                      <div className={`text-[10px] font-black uppercase tracking-wider ${
+                        !a.actualStart ? 'text-slate-700'
+                          : a.sapmaFarkDays < 0 ? 'text-red-800'
+                          : 'text-emerald-800'
+                      }`}>SAPMA FARK (ÇIKIŞ KARŞILAŞTIRMASI)</div>
+                      <div className={`font-black text-base mt-1 ${
+                        !a.actualStart ? 'text-slate-900'
+                          : a.sapmaFarkDays < 0 ? 'text-red-900'
+                          : 'text-emerald-900'
+                      }`}>
                         {!a.actualStart
                           ? '—'
                           : a.sapmaFarkDays === 0
@@ -1817,7 +1823,11 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                             : `Planlı Bakım Fark Sapması: ${a.sapmaFarkDays > 0 ? '+' : ''}${a.sapmaFarkDays} Gün`}
                       </div>
                       {a.expectedAdjustedEnd && (
-                        <div className="text-slate-700 text-[11px] font-bold mt-0.5">
+                        <div className={`text-[11px] font-bold mt-0.5 ${
+                          !a.actualStart ? 'text-slate-700'
+                            : a.sapmaFarkDays < 0 ? 'text-red-700'
+                            : 'text-emerald-700'
+                        }`}>
                           Beklenen Çıkış: {formatDMY(a.expectedAdjustedEnd)} • Gerçek Son: {formatDMY(a.actualEnd || '')}
                         </div>
                       )}
@@ -1901,11 +1911,9 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                           : `${Math.abs(tooltip.deviationAnalysis.startShiftDays)} Gün (${tooltip.deviationAnalysis.startShiftDays < 0 ? 'Erken Başlangıç' : 'Geç Başlangıç'})`}
                       </div>
                       <div className={`font-black ${
-                        tooltip.deviationAnalysis.sapmaFarkDays > 0
+                        tooltip.deviationAnalysis.sapmaFarkDays < 0
                           ? 'text-red-300'
-                          : tooltip.deviationAnalysis.sapmaFarkDays < 0
-                            ? 'text-amber-300'
-                            : 'text-emerald-300'
+                          : 'text-emerald-300'
                       }`}>
                         SAPMA FARK: {tooltip.deviationAnalysis.sapmaFarkDays === 0
                           ? '0 Gün (Eşit)'

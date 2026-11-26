@@ -1952,9 +1952,9 @@ function doPost(e) {
       }
       var targetSheetName = params.sheetName || "Gelen Kutusu";
       var inboxSheet = findSheet(ss, targetSheetName);
+      var headers = ["ID", "TARİH / SAAT", "PLATFORM", "KUYRUK NO", "KOLON / ALAN", "ÖNCEKİ DEĞER", "YENİ DEĞER", "GÜNCELLEME VE ANALİZ DETAYI", "DURUM"];
       if (!inboxSheet) {
         inboxSheet = ss.insertSheet(targetSheetName);
-        var headers = ["ID", "TARİH / SAAT", "PLATFORM", "KUYRUK NO", "KOLON / ALAN", "ÖNCEKİ DEĞER", "YENİ DEĞER", "GÜNCELLEME VE ANALİZ DETAYI"];
         inboxSheet.appendRow(headers);
         var headerRange = inboxSheet.getRange(1, 1, 1, headers.length);
         headerRange.setBackground("#065f46").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
@@ -1968,6 +1968,16 @@ function doPost(e) {
         inboxSheet.setColumnWidth(6, 170);
         inboxSheet.setColumnWidth(7, 170);
         inboxSheet.setColumnWidth(8, 460);
+        inboxSheet.setColumnWidth(9, 130);
+      } else {
+        var col9Header = String(inboxSheet.getRange(1, 9).getDisplayValue() || "").trim();
+        if (!col9Header) {
+          var h9 = inboxSheet.getRange(1, 9);
+          h9.setValue("DURUM");
+          h9.setBackground("#065f46").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
+          h9.setBorder(true, true, true, true, true, true);
+          inboxSheet.setColumnWidth(9, 130);
+        }
       }
 
       var existingValues = inboxSheet.getDataRange().getValues();
@@ -1994,6 +2004,8 @@ function doPost(e) {
         var onceki = String(it.oncekiDeger !== undefined ? it.oncekiDeger : "").trim();
         var yeni = String(it.yeniDeger !== undefined ? it.yeniDeger : "").trim();
         var mesaj = String(it.mesaj || "").trim();
+        var isAlreadyRead = Boolean(it.isRead) || String(it.durum || "").trim().toUpperCase() === "OKUNDU";
+        var durumVal = isAlreadyRead ? "OKUNDU" : "OKUNMADI";
 
         var compKey = tarih + "|" + kuyruk + "|" + kolon.toUpperCase() + "|" + mesaj;
         if ((id && existingKeys["id:" + id]) || existingKeys[compKey]) {
@@ -2002,24 +2014,31 @@ function doPost(e) {
         if (id) existingKeys["id:" + id] = true;
         existingKeys[compKey] = true;
 
-        rowsToAdd.push([id || compKey, tarih, platform, kuyruk, kolon, onceki, yeni, mesaj]);
-        rowMeta.push(kolon.toUpperCase());
+        rowsToAdd.push([id || compKey, tarih, platform, kuyruk, kolon, onceki, yeni, mesaj, durumVal]);
+        rowMeta.push({ kolonUpper: kolon.toUpperCase(), isRead: isAlreadyRead });
       });
 
       if (rowsToAdd.length > 0) {
         var startRow = inboxSheet.getLastRow() + 1;
-        var writeRange = inboxSheet.getRange(startRow, 1, rowsToAdd.length, 8);
+        var writeRange = inboxSheet.getRange(startRow, 1, rowsToAdd.length, 9);
         writeRange.setValues(rowsToAdd);
         writeRange.setBorder(true, true, true, true, true, true);
         writeRange.setVerticalAlignment("middle");
         inboxSheet.getRange(startRow, 1, rowsToAdd.length, 5).setHorizontalAlignment("center");
         inboxSheet.getRange(startRow, 6, rowsToAdd.length, 3).setHorizontalAlignment("left").setWrap(true);
         inboxSheet.getRange(startRow, 4, rowsToAdd.length, 1).setFontWeight("bold");
+        inboxSheet.getRange(startRow, 9, rowsToAdd.length, 1).setHorizontalAlignment("center").setFontWeight("bold");
 
         for (var rm = 0; rm < rowMeta.length; rm++) {
-          var isAssign = rowMeta[rm] === "ANALİZ / ÇİZELGE" || rowMeta[rm] === "ATAMA KODU";
+          var isAssign = rowMeta[rm].kolonUpper === "ANALİZ / ÇİZELGE" || rowMeta[rm].kolonUpper === "ATAMA KODU";
           if (isAssign) {
             inboxSheet.getRange(startRow + rm, 1, 1, 8).setBackground("#fff7ed");
+          }
+          var statusCell = inboxSheet.getRange(startRow + rm, 9);
+          if (rowMeta[rm].isRead) {
+            statusCell.setBackground("#dcfce7").setFontColor("#166534");
+          } else {
+            statusCell.setBackground("#fee2e2").setFontColor("#991b1b");
           }
         }
       }
@@ -2036,6 +2055,8 @@ function doPost(e) {
       for (var ri = values.length - 1; ri >= 1; ri--) {
         var r = values[ri];
         if (!r[7] && !r[3]) continue;
+        var durumStr = String(r[8] || "").trim().toUpperCase();
+        var isRead = durumStr === "OKUNDU" || durumStr === "READ";
         list.push({
           id: r[0] || ("sheet_" + ri),
           tarih: r[1] || "",
@@ -2044,10 +2065,56 @@ function doPost(e) {
           kolon: r[4] || "",
           oncekiDeger: r[5] || "",
           yeniDeger: r[6] || "",
-          mesaj: r[7] || ""
+          mesaj: r[7] || "",
+          durum: isRead ? "OKUNDU" : "OKUNMADI",
+          isRead: isRead
         });
       }
       return jsonSuccess(list);
+    }
+
+    if (action === "markInboxNotificationsRead") {
+      var targetSheetName = params.sheetName || "Gelen Kutusu";
+      var inboxSheet = findSheet(ss, targetSheetName);
+      if (!inboxSheet) return jsonSuccess({ updatedCount: 0 });
+      var col9Header = String(inboxSheet.getRange(1, 9).getDisplayValue() || "").trim();
+      if (!col9Header) {
+        var h9 = inboxSheet.getRange(1, 9);
+        h9.setValue("DURUM");
+        h9.setBackground("#065f46").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
+        h9.setBorder(true, true, true, true, true, true);
+        inboxSheet.setColumnWidth(9, 130);
+      }
+      var lastRow = inboxSheet.getLastRow();
+      if (lastRow <= 1) return jsonSuccess({ updatedCount: 0 });
+
+      var targetIds = Array.isArray(params.ids) && params.ids.length > 0 ? params.ids : null;
+      var idLookup = {};
+      if (targetIds) {
+        for (var ti = 0; ti < targetIds.length; ti++) {
+          idLookup[String(targetIds[ti] || "").trim()] = true;
+        }
+      }
+
+      var rangeValues = inboxSheet.getRange(2, 1, lastRow - 1, 9).getDisplayValues();
+      var updatedCount = 0;
+      for (var rIdx = 0; rIdx < rangeValues.length; rIdx++) {
+        var rowId = String(rangeValues[rIdx][0] || "").trim();
+        var rowMsg = String(rangeValues[rIdx][7] || "").trim();
+        var rowTail = String(rangeValues[rIdx][3] || "").trim();
+        if (!rowMsg && !rowTail) continue;
+        var currentDurum = String(rangeValues[rIdx][8] || "").trim().toUpperCase();
+        var matchesTarget = !targetIds || idLookup[rowId];
+        if (matchesTarget && currentDurum !== "OKUNDU") {
+          var cell = inboxSheet.getRange(rIdx + 2, 9);
+          cell.setValue("OKUNDU");
+          cell.setBackground("#dcfce7").setFontColor("#166534").setFontWeight("bold").setHorizontalAlignment("center").setVerticalAlignment("middle");
+          cell.setBorder(true, true, true, true, true, true);
+          updatedCount++;
+        }
+      }
+      SpreadsheetApp.flush();
+      return jsonSuccess({ updatedCount: updatedCount });
     }
 
     // 📅 PLANLI BAKIM TAKİP CETVELİ KAYIT & OKUMA ("Planlı bakım tarihleri verisi")

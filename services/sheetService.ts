@@ -1457,6 +1457,138 @@ export const formatTSNDateDisplay = (val: string | undefined | null): string => 
   return s;
 };
 
+/**
+ * Normalize various Bakım Takip date formats (DD.MM.YYYY, M/D/YYYY, YYYY-MM-DD, Excel serial) to YYYY-MM-DD.
+ * Never treats flight hours (with ':') or O.T codes (2-part like '082/26') as dates.
+ */
+export const normalizeBakimDateToYMD = (val: string | undefined | null): string | null => {
+  if (!val) return null;
+  const s = String(val).trim();
+  if (!s || s === '-' || s.includes(':')) return null;
+
+  // Excel serial number (e.g. 45892)
+  if (/^\d{5}$/.test(s)) {
+    const serial = parseInt(s, 10);
+    if (serial > 30000 && serial < 70000) {
+      const dt = new Date((serial - 25569) * 86400 * 1000);
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth() + 1;
+      const d = dt.getUTCDate();
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return null;
+  }
+
+  // ISO format (2026-11-18 or 2026-11-18T...)
+  if (s.includes('T') || /^\d{4}-\d{1,2}-\d{1,2}/.test(s)) {
+    const isoPart = s.split('T')[0];
+    const parts = isoPart.split('-').map(Number);
+    if (parts.length === 3 && parts[0] >= 1900 && parts[1] >= 1 && parts[1] <= 12 && parts[2] >= 1 && parts[2] <= 31) {
+      return `${parts[0]}-${String(parts[1]).padStart(2, '0')}-${String(parts[2]).padStart(2, '0')}`;
+    }
+  }
+
+  // 3-part slash, dot, or dash date
+  const dateMatch = s.match(/^(\d{1,4})([\/\.\-])(\d{1,4})\2(\d{2,4})$/);
+  if (!dateMatch) return null;
+
+  const p1 = parseInt(dateMatch[1], 10);
+  const sep = dateMatch[2];
+  const p2 = parseInt(dateMatch[3], 10);
+  let p3 = parseInt(dateMatch[4], 10);
+  if (p3 < 100) p3 += 2000;
+
+  let day = p1;
+  let month = p2;
+  let year = p3;
+
+  if (p1 > 1000) {
+    year = p1;
+    month = p2;
+    day = p3;
+  } else {
+    year = p3;
+    if (sep === '.') {
+      if (p2 > 12 && p1 <= 12) {
+        month = p1;
+        day = p2;
+      } else {
+        day = p1;
+        month = p2;
+      }
+    } else if (sep === '/') {
+      if (p1 > 12) {
+        day = p1;
+        month = p2;
+      } else if (p2 > 12) {
+        month = p1;
+        day = p2;
+      } else {
+        month = p1;
+        day = p2;
+      }
+    } else {
+      if (p1 > 12) {
+        day = p1;
+        month = p2;
+      } else {
+        month = p1;
+        day = p2;
+      }
+    }
+  }
+
+  if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1900) {
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  return null;
+};
+
+/**
+ * Compare two Bakım Takip Column F values semantically (ignoring formatting differences like 17.09.2026 vs 9/17/2026 or 0:00 vs 00:00).
+ */
+export const areBakimTakipValuesEqual = (
+  valA: string | undefined | null,
+  valB: string | undefined | null,
+  isDateHint?: boolean
+): boolean => {
+  const a = String(valA ?? '').trim();
+  const b = String(valB ?? '').trim();
+
+  if (a === b) return true;
+  if (!a || !b) return false;
+
+  // Date equivalence check
+  const ymdA = normalizeBakimDateToYMD(a);
+  const ymdB = normalizeBakimDateToYMD(b);
+  if (ymdA && ymdB) {
+    return ymdA === ymdB;
+  }
+  if (isDateHint && (ymdA || ymdB)) {
+    const fmtA = formatTSNDateDisplay(a);
+    const fmtB = formatTSNDateDisplay(b);
+    if (fmtA && fmtB && fmtA === fmtB) return true;
+  }
+
+  // HH:MM duration equivalence (e.g. 0:00 vs 00:00)
+  const durA = a.match(/^(\d+):(\d{1,2})$/);
+  const durB = b.match(/^(\d+):(\d{1,2})$/);
+  if (durA && durB) {
+    return parseInt(durA[1], 10) === parseInt(durB[1], 10) &&
+           parseInt(durA[2], 10) === parseInt(durB[2], 10);
+  }
+
+  // Pure numeric equivalence
+  if (!a.includes('/') && !a.includes('-') && !a.includes(':') && !b.includes('/') && !b.includes('-') && !b.includes(':')) {
+    const numPattern = /^-?\d+([.,]\d+)?$/;
+    if (numPattern.test(a) && numPattern.test(b)) {
+      return parseFloat(a.replace(',', '.')) === parseFloat(b.replace(',', '.'));
+    }
+  }
+
+  return false;
+};
+
 export const calculateLiveTSNValue = (fValStr: string, dValStr: string): string => {
   if (!fValStr || !dValStr) return '';
   const cleanF = fValStr.trim();
