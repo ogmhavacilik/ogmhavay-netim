@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { AircraftActivity, PlannedMaintenancePeriod } from '../../types';
+import { LOG_SCRIPT_URL, MAIL_LOG_SHEET_ID } from '../../constants';
+import { proxyFetch } from '../../services/sheetService';
 
 const TR_MONTHS: Record<string, number> = {
   OCAK: 0,
@@ -863,26 +865,63 @@ export function formatWeekLabelFromYMD(ymd: string): string {
   return `${dt.getDate()} ${TR_MONTH_NAMES[dt.getMonth()]} ${String(dt.getFullYear()).slice(-2)}`;
 }
 
+const PLANNED_MAINT_SHEET_NAME = 'Planlı bakım tarihleri verisi';
+
+function normalizePlannedMaintenanceList(rawItems: any[]): PlannedMaintenancePeriod[] {
+  return rawItems
+    .map((it: any, idx: number) => {
+      const kuyrukNo = String(it?.kuyrukNo || '').trim().toUpperCase();
+      const startDate = normalizeDateString(it?.startDate);
+      const endDate = normalizeDateString(it?.endDate);
+      return {
+        ...it,
+        tip: String(it?.tip || '').trim(),
+        maintenanceType: String(it?.maintenanceType || '').trim() || 'PLANLI BAKIM',
+        id: String(it?.id || `${kuyrukNo}_${startDate}_${endDate}_${idx}`),
+        kuyrukNo,
+        startDate,
+        endDate,
+        startWeekLabel: String(it?.startWeekLabel || '').trim() || formatWeekLabelFromYMD(startDate),
+        endWeekLabel: String(it?.endWeekLabel || '').trim() || formatWeekLabelFromYMD(endDate),
+        updatedAt: String(it?.updatedAt || '').trim()
+      };
+    })
+    .filter((it: PlannedMaintenancePeriod) => Boolean(it.kuyrukNo && it.startDate && it.endDate));
+}
+
 export async function fetchPlannedMaintenanceFromServer(): Promise<PlannedMaintenancePeriod[] | null> {
+  // 1. Try local Express backend (/api/planned-maintenance) when available (AI Studio / Node server)
   try {
     const res = await fetch(`/api/planned-maintenance?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (data && data.success && Array.isArray(data.items)) {
-      return data.items
-        .map((it: any, idx: number) => {
-          const kuyrukNo = String(it.kuyrukNo || '').trim().toUpperCase();
-          const startDate = normalizeDateString(it.startDate);
-          const endDate = normalizeDateString(it.endDate);
-          return {
-            ...it,
-            id: String(it.id || `${kuyrukNo}_${startDate}_${endDate}_${idx}`),
-            kuyrukNo,
-            startDate,
-            endDate
-          };
-        })
-        .filter((it: PlannedMaintenancePeriod) => it.kuyrukNo && it.startDate && it.endDate);
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = await res.json();
+      if (data && data.success && Array.isArray(data.items) && (data.source === 'sheet' || data.items.length > 0)) {
+        return normalizePlannedMaintenanceList(data.items);
+      }
+    }
+  } catch {
+    // Static host (Netlify / GitHub Pages): fall back to direct Google Apps Script call
+  }
+
+  // 2. Fallback: direct Google Apps Script read via proxyFetch (works on Netlify / GitHub Pages)
+  try {
+    const remoteRes = await proxyFetch(LOG_SCRIPT_URL, {
+      action: 'getPlannedMaintenance',
+      sheetId: MAIL_LOG_SHEET_ID,
+      sheetName: PLANNED_MAINT_SHEET_NAME,
+      bypassCache: true
+    });
+
+    if (remoteRes && remoteRes.success !== false) {
+      const payload = remoteRes?.data !== undefined ? remoteRes.data : remoteRes;
+      const rawItems = Array.isArray(payload)
+        ? payload
+        : (Array.isArray(payload?.items) ? payload.items : (Array.isArray(payload?.data) ? payload.data : null));
+
+      if (rawItems !== null) {
+        return normalizePlannedMaintenanceList(rawItems);
+      }
     }
     return null;
   } catch (err) {
@@ -892,15 +931,37 @@ export async function fetchPlannedMaintenanceFromServer(): Promise<PlannedMainte
 }
 
 export async function savePlannedMaintenanceToServer(items: PlannedMaintenancePeriod[]): Promise<boolean> {
+  // 1. Try local Express backend (/api/planned-maintenance) when available
   try {
     const res = await fetch('/api/planned-maintenance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items })
     });
-    if (!res.ok) return false;
-    const data = await res.json();
-    return Boolean(data && data.success && data.sheetSynced !== false);
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = await res.json();
+      if (data && data.success && data.sheetSynced !== false) {
+        return true;
+      }
+    }
+  } catch {
+    // Static host (Netlify / GitHub Pages): fall back to direct Google Apps Script call
+  }
+
+  // 2. Fallback: direct Google Apps Script write via proxyFetch (works on Netlify / GitHub Pages)
+  try {
+    const remoteRes = await proxyFetch(LOG_SCRIPT_URL, {
+      action: 'savePlannedMaintenance',
+      sheetId: MAIL_LOG_SHEET_ID,
+      sheetName: PLANNED_MAINT_SHEET_NAME,
+      items
+    });
+
+    return Boolean(
+      remoteRes &&
+      (remoteRes.success === true || remoteRes.status === 'success' || remoteRes?.data?.saved !== undefined)
+    );
   } catch (err) {
     console.warn('Planned maintenance save error:', err);
     return false;

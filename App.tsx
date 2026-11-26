@@ -135,10 +135,22 @@ const App = () => {
   const persistInboxNotifications = useCallback(async (items: AppNotification[]) => {
     if (!items || items.length === 0) return;
     try {
-      await fetch('/api/inbox', {
+      const res = await fetch('/api/inbox', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items })
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) return;
+    } catch {
+      // Static host fallback
+    }
+    try {
+      await proxyFetch(LOG_SCRIPT_URL, {
+        action: 'saveInboxNotifications',
+        sheetId: MAIL_LOG_SHEET_ID,
+        sheetName: 'Gelen Kutusu',
+        items
       });
     } catch (err) {
       console.warn('Inbox save error:', err);
@@ -146,24 +158,49 @@ const App = () => {
   }, []);
 
   const refreshInboxFromServer = useCallback(async () => {
+    let loadedItems: AppNotification[] | null = null;
     try {
       const res = await fetch('/api/inbox');
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && data.success && Array.isArray(data.items) && data.items.length > 0) {
-        setNotifications(prev => {
-          const map = new Map<string, AppNotification>();
-          const getSig = (n: AppNotification) => `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
-          [...prev, ...data.items].forEach((item: AppNotification) => {
-            if (!item || !item.mesaj) return;
-            const sig = getSig(item);
-            if (!map.has(sig)) map.set(sig, item);
-          });
-          return Array.from(map.values()).slice(0, 300);
-        });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const data = await res.json();
+        if (data && data.success && Array.isArray(data.items)) {
+          loadedItems = data.items;
+        }
       }
-    } catch (err) {
-      console.warn('Inbox fetch error:', err);
+    } catch {
+      // Static host fallback
+    }
+
+    if (loadedItems === null) {
+      try {
+        const remoteRes = await proxyFetch(LOG_SCRIPT_URL, {
+          action: 'getInboxNotifications',
+          sheetId: MAIL_LOG_SHEET_ID,
+          bypassCache: true
+        });
+        const d = remoteRes?.data ?? remoteRes;
+        if (Array.isArray(d)) {
+          loadedItems = d;
+        } else if (Array.isArray(d?.items)) {
+          loadedItems = d.items;
+        }
+      } catch (err) {
+        console.warn('Inbox fetch error:', err);
+      }
+    }
+
+    if (loadedItems && loadedItems.length > 0) {
+      setNotifications(prev => {
+        const map = new Map<string, AppNotification>();
+        const getSig = (n: AppNotification) => `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
+        [...prev, ...loadedItems!].forEach((item: AppNotification) => {
+          if (!item || !item.mesaj) return;
+          const sig = getSig(item);
+          if (!map.has(sig)) map.set(sig, item);
+        });
+        return Array.from(map.values()).slice(0, 300);
+      });
     }
   }, []);
 
