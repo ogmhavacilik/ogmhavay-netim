@@ -5,9 +5,10 @@ export interface PrintActivityOptions {
 /**
  * Faaliyet Çizelgesi (#activity-table + #activity-notes-section) çıktısını
  * yatayda A4 kağıtlar yan yana yapıştırılacak şekilde (tarih doğrusu boyunca) hazırlar:
- * - "SIRA NO, KUYRUK NO, HAVA ARACI TİPİ, ÇAĞRI KODU" sütunları yalnızca ilk sayfada (Bölüm 1) yer alır,
+ * - Yazdırmada "ÇAĞRI KODU" sütunu yer almaz.
+ * - "SIRA NO, KUYRUK NO, HAVA ARACI TİPİ" sütunları minimum genişlikte ve yalnızca ilk sayfada (Bölüm 1) yer alır,
  *   devam sayfalarında tekrarlanmaz.
- * - 3 aya kadar (<= 96 gün) çizelgeyi toplam 2 sayfaya sığdırır ve tüm sayfaları aynı dikey ölçekle hizalar.
+ * - 1 aya kadar 1 sayfa, 7 aya kadar (<= 220 gün) toplam 2 sayfaya sığdırır ve tüm sayfaları aynı dikey ölçekle hizalar.
  */
 export function printActivityGrid(options: PrintActivityOptions = {}) {
   const table = document.getElementById('activity-table') as HTMLTableElement | null;
@@ -29,8 +30,10 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
 
   const r1Cells = Array.from(headerRow1.children) as HTMLTableCellElement[];
   const hasSummary = Boolean(headerRow2);
-  // Sol kimlik kolonları: SIRA NO, KUYRUK NO, HAVA ARACI TİPİ, ÇAĞRI KODU (4 adet)
+  // Ekrandaki sol kimlik kolonları: 0: SIRA NO, 1: KUYRUK NO, 2: HAVA ARACI TİPİ, 3: ÇAĞRI KODU
   const fixedLeftCount = 4;
+  // Yazdırmada ÇAĞRI KODU (index 3) hariç tutulur -> 3 sol kolon kalır
+  const printableLeftCount = 3;
   // Özet başlıkları: hasSummary varsa son 5 TH hücresi (toplam 9 yaprak sütun)
   const summaryHeaderCount = hasSummary ? 5 : 0;
   const summaryLeafCount = hasSummary ? 9 : 0;
@@ -51,23 +54,23 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
 
   // Yatayda sayfa bölme planı:
   // - 1 aya kadar (<= 34 gün): 1 sayfa
-  // - 3 aya kadar (35 - 96 gün): 2 sayfa (Bölüm 1: Sol kimlik + ilk tarihler, Bölüm 2: Kalan tarihler + özet)
-  // - 3 aydan uzun (> 96 gün): her sayfada ~48 gün
+  // - 7 aya kadar (35 - 220 gün): 2 sayfa (Bölüm 1: SIRA/KUYRUK/TİP + ilk tarihler, Bölüm 2: Kalan tarihler + özet)
+  // - 7 aydan uzun (> 220 gün): her sayfada ~108 gün
   let chunkRanges: Array<{ start: number; end: number }> = [];
   if (totalDynamicCols <= 34) {
     chunkRanges = [{ start: 0, end: totalDynamicCols - 1 }];
-  } else if (totalDynamicCols <= 96) {
-    // 2 sayfada görsel genişliği dengelemek için: Sayfa 1'de 4 kimlik sütunu var, Sayfa 2'de 9 dar özet sütunu var
+  } else if (totalDynamicCols <= 220) {
+    // Sayfa 1'de 3 dar kimlik sütunu var, Sayfa 2'de 9 özet sütunu var -> görsel genişliği dengelemek için Pay 1 biraz daha fazla gün alır
     const firstChunkCols = Math.min(
       totalDynamicCols - 1,
-      Math.max(1, Math.ceil((totalDynamicCols + (hasSummary ? 2 : 0)) / 2))
+      Math.max(1, Math.ceil((totalDynamicCols + (hasSummary ? 5 : 0)) / 2))
     );
     chunkRanges = [
       { start: 0, end: firstChunkCols - 1 },
       { start: firstChunkCols, end: totalDynamicCols - 1 },
     ];
   } else {
-    const chunkCount = Math.ceil(totalDynamicCols / 48);
+    const chunkCount = Math.ceil(totalDynamicCols / 108);
     const colsPerChunk = Math.ceil(totalDynamicCols / chunkCount);
     for (let i = 0; i < chunkCount; i++) {
       const start = i * colsPerChunk;
@@ -78,6 +81,12 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     }
   }
 
+  // Tarih hücrelerinin genişliğini gün yoğunluğuna göre ayarla (7 aya kadar 2 sayfaya yüksek okunaklılıkla sığsın)
+  const maxColsInAnyChunk = Math.max(1, ...chunkRanges.map((r) => r.end - r.start + 1));
+  const dateColPx = maxColsInAnyChunk > 75 ? 10 : maxColsInAnyChunk > 45 ? 14 : 20;
+  const dateFontPx = maxColsInAnyChunk > 75 ? 6.5 : maxColsInAnyChunk > 45 ? 7 : 7.5;
+  const cellFontPx = maxColsInAnyChunk > 75 ? 7 : 8.5;
+
   const chunkCount = chunkRanges.length;
   const chunksHtml: string[] = [];
   const allBodyRows = Array.from(tbody.querySelectorAll('tr'));
@@ -87,7 +96,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     const curCols = Math.max(0, cEnd - cStart + 1);
     const isFirstChunk = chunkIdx === 0;
     const isLastChunk = chunkIdx === chunkCount - 1;
-    // Sol kimlik kolonları (SIRA NO, KUYRUK NO, HAVA ARACI TİPİ, ÇAĞRI KODU) YALNIZCA ilk sayfada basılır
+    // Sol kimlik kolonları (SIRA NO, KUYRUK NO, HAVA ARACI TİPİ) YALNIZCA ilk sayfada basılır
     const includeLeftFixed = isFirstChunk;
 
     // 1. THEAD oluştur
@@ -96,10 +105,15 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     newHr1.className = headerRow1.className;
 
     if (includeLeftFixed) {
-      for (let i = 0; i < fixedLeftCount; i++) {
+      // Yalnızca 0: SIRA NO, 1: KUYRUK NO, 2: HAVA ARACI TİPİ (3: ÇAĞRI KODU atlanır)
+      const leftIdClasses = ['id-col-sira', 'id-col-kuyruk', 'id-col-tip'];
+      for (let i = 0; i < printableLeftCount; i++) {
         const thClone = r1Cells[i].cloneNode(true) as HTMLTableCellElement;
         sanitizePrintCellStyle(thClone, true);
-        thClone.classList.add('id-header-th');
+        thClone.classList.add('id-header-th', leftIdClasses[i]);
+        if (i === 0) {
+          thClone.innerHTML = 'SIRA<br/>NO';
+        }
         if (!isLastChunk || !hasSummary) {
           thClone.removeAttribute('rowspan');
         }
@@ -123,6 +137,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
       for (let s = r1Cells.length - summaryHeaderCount; s < r1Cells.length; s++) {
         const sumTh = r1Cells[s].cloneNode(true) as HTMLTableCellElement;
         sanitizePrintCellStyle(sumTh, false);
+        sumTh.classList.add('summary-header-th');
         newHr1.appendChild(sumTh);
       }
     }
@@ -149,7 +164,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
 
         const labelTd = origCells[0].cloneNode(true) as HTMLTableCellElement;
         sanitizePrintCellStyle(labelTd, false);
-        labelTd.colSpan = (includeLeftFixed ? fixedLeftCount : 0) + curCols;
+        labelTd.colSpan = (includeLeftFixed ? printableLeftCount : 0) + curCols;
         if (!isLastChunk) {
           labelTd.textContent = isFirstChunk ? (origCells[0].textContent || '') : '';
         }
@@ -159,6 +174,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           for (let ci = 1; ci < origCells.length; ci++) {
             const sumTd = origCells[ci].cloneNode(true) as HTMLTableCellElement;
             sanitizePrintCellStyle(sumTd, false);
+            sumTd.classList.add('summary-data-td');
             newRow.appendChild(sumTd);
           }
         }
@@ -168,10 +184,15 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         const idColCount = Math.max(0, origCells.length - totalDynamicCols - trailingCount);
 
         if (includeLeftFixed) {
-          for (let i = 0; i < idColCount; i++) {
+          // ÇAĞRI KODU daima idColCount'un son hücresidir (origCells[idColCount - 1]); onu atlayıp sadece ilk hücreleri al
+          const printableCellCount = Math.max(0, idColCount - 1);
+          for (let i = 0; i < printableCellCount; i++) {
             const idTd = origCells[i].cloneNode(true) as HTMLTableCellElement;
             sanitizePrintCellStyle(idTd, true);
             idTd.classList.add('id-data-td');
+            if (i === 0) idTd.classList.add('id-col-sira');
+            else if (i === 1) idTd.classList.add('id-col-kuyruk');
+            else if (i === 2) idTd.classList.add('id-col-tip');
             newRow.appendChild(idTd);
           }
         }
@@ -307,7 +328,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           width: 100%;
           border-collapse: collapse;
           border: 1.5px solid #000000;
-          font-size: 8.5px;
+          font-size: ${cellFontPx}px;
           background: #ffffff;
         }
         table.activity-print-table th,
@@ -315,43 +336,74 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           border: 1px solid #000000;
           text-align: center;
           vertical-align: middle;
-          padding: 1px 2px;
+          padding: 1px;
           position: relative;
         }
         table.activity-print-table thead {
           display: table-header-group;
-          height: 54px;
+          height: 52px;
         }
         table.activity-print-table th.date-header-th,
         table.activity-print-table th.id-header-th {
-          height: 54px;
+          height: 52px;
+        }
+        /* Sol kimlik kolonları (SIRA NO, KUYRUK NO, HAVA ARACI TİPİ) minimum genişlik */
+        table.activity-print-table .id-col-sira,
+        table.activity-print-table .id-col-kuyruk,
+        table.activity-print-table .id-col-tip {
+          width: 1%;
+          white-space: nowrap;
+          padding: 1px 2px !important;
+        }
+        table.activity-print-table th.id-col-sira,
+        table.activity-print-table td.id-col-sira {
+          font-size: 7px !important;
+          line-height: 1.05;
+        }
+        table.activity-print-table th.id-col-kuyruk,
+        table.activity-print-table td.id-col-kuyruk {
+          font-size: 7.5px !important;
+        }
+        table.activity-print-table th.id-col-tip,
+        table.activity-print-table td.id-col-tip {
+          font-size: 7.5px !important;
+        }
+        table.activity-print-table td.id-col-tip svg {
+          width: 8px;
+          height: 8px;
+        }
+        table.activity-print-table td.id-col-tip .gap-1\\.5 {
+          gap: 2px;
         }
         table.activity-print-table th.date-header-th,
         table.activity-print-table td.date-data-td {
-          min-width: 22px;
-          width: 22px;
-          padding: 1px;
+          min-width: ${dateColPx}px;
+          width: ${dateColPx}px;
+          padding: 0.5px !important;
+          font-size: ${cellFontPx}px;
         }
-        table.activity-print-table td.id-data-td {
+        table.activity-print-table td.summary-data-td,
+        table.activity-print-table th.summary-header-th {
           white-space: nowrap;
-          padding: 1px 3px;
+          padding: 1px 2px !important;
+          font-size: 7.5px;
         }
         table.activity-print-table tr.print-data-row {
-          height: 19px;
+          height: 18px;
           break-inside: avoid;
           page-break-inside: avoid;
         }
         table.activity-print-table tr.print-data-row td > div.min-h-\\[24px\\] {
-          min-height: 16px !important;
+          min-height: 15px !important;
         }
         table.activity-print-table tr.print-total-row {
-          height: 17px;
+          height: 16px;
           font-weight: 900;
           break-inside: avoid;
           page-break-inside: avoid;
         }
         table.activity-print-table tr.print-grand-total-row {
-          height: 21px;
+          height: 20px;
           font-weight: 900;
           break-inside: avoid;
           page-break-inside: avoid;
@@ -362,8 +414,8 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           transform: rotate(180deg);
           white-space: nowrap;
           margin: 0 auto;
-          font-size: 7.5px;
-          line-height: 1.05;
+          font-size: ${dateFontPx}px;
+          line-height: 1;
           padding: 1px 0;
         }
         .relative { position: relative; }
@@ -375,7 +427,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .inline-flex { display: inline-flex; }
         .items-center { align-items: center; }
         .justify-center { justify-content: center; }
-        .gap-1\\.5 { gap: 3px; }
+        .gap-1\\.5 { gap: 2px; }
         .whitespace-nowrap { white-space: nowrap; }
         .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .text-red-600 { color: #dc2626 !important; }
@@ -385,55 +437,55 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .font-bold { font-weight: 700; }
         .uppercase { text-transform: uppercase; }
         table.activity-print-table svg {
-          width: 9px;
-          height: 9px;
+          width: 8px;
+          height: 8px;
           flex-shrink: 0;
         }
         /* Alt Notlar & Açıklamalar Bölümü (2 sayfa hedefine sığacak kompakt düzen) */
         .print-notes-block {
-          margin-top: 5px;
+          margin-top: 4px;
           width: 100%;
           page-break-inside: avoid;
           break-inside: avoid;
-          font-size: 8px;
+          font-size: 7.5px;
         }
         .print-notes-block #activity-notes-section {
           margin-top: 0 !important;
-          padding: 6px 8px !important;
-          border-radius: 8px !important;
+          padding: 5px 7px !important;
+          border-radius: 6px !important;
         }
         .print-notes-block h4 {
-          font-size: 9px !important;
-          margin-bottom: 5px !important;
+          font-size: 8.5px !important;
+          margin-bottom: 4px !important;
         }
         .print-notes-block .grid {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 6px;
-          margin-bottom: 5px !important;
+          gap: 5px;
+          margin-bottom: 4px !important;
         }
         .print-notes-block .grid.md\\:grid-cols-2 {
           grid-template-columns: repeat(2, minmax(0, 1fr));
-          margin-top: 4px !important;
+          margin-top: 3px !important;
         }
         .print-notes-block .w-10.h-10 {
-          width: 20px !important;
-          height: 20px !important;
-          font-size: 8px !important;
+          width: 18px !important;
+          height: 18px !important;
+          font-size: 7.5px !important;
         }
-        .print-notes-block .flex { display: flex; align-items: center; gap: 5px; }
-        .print-notes-block .flex-col { display: flex; flex-direction: column; gap: 3px; align-items: stretch; }
-        .print-notes-block .space-y-3 > * + * { margin-top: 3px !important; }
-        .print-notes-block p { font-size: 7.5px !important; line-height: 1.2 !important; }
+        .print-notes-block .flex { display: flex; align-items: center; gap: 4px; }
+        .print-notes-block .flex-col { display: flex; flex-direction: column; gap: 2px; align-items: stretch; }
+        .print-notes-block .space-y-3 > * + * { margin-top: 2px !important; }
+        .print-notes-block p { font-size: 7px !important; line-height: 1.15 !important; }
         .print-notes-block table {
           width: 100%;
           border-collapse: collapse;
-          font-size: 7.5px;
-          margin-top: 4px;
+          font-size: 7px;
+          margin-top: 3px;
         }
         .print-notes-block th, .print-notes-block td {
           border: 1px solid #cbd5e1;
-          padding: 2px 4px;
+          padding: 2px 3px;
           text-align: left;
         }
         .print-notes-block th {
@@ -526,12 +578,12 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         let nScale = Math.min(1, availW / nw);
 
         if (lastChunk) {
-          const lastChunkBottom = (lastChunk.scrollHeight || 0) * finalScale + 12;
+          const lastChunkBottom = (lastChunk.scrollHeight || 0) * finalScale + 10;
           const remainingH = Math.max(0, availH - lastChunkBottom);
           const nh = notes.scrollHeight || 1;
-          if (remainingH > 80 && nh * nScale > remainingH) {
+          if (remainingH > 50 && nh * nScale > remainingH) {
             const fitNotesH = remainingH / nh;
-            if (fitNotesH >= 0.55) {
+            if (fitNotesH >= 0.42) {
               nScale = Math.min(nScale, fitNotesH);
             }
           }
