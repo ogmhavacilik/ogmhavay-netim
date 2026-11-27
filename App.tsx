@@ -974,7 +974,7 @@ const App = () => {
     }
   }, [persistInboxNotifications]);
 
-  const fetchPastLogs = async () => {
+  const fetchPastLogs = async (overrideStart?: string, overrideEnd?: string) => {
     if (!LOG_SCRIPT_URL) return Promise.resolve();
     
     try {
@@ -1349,8 +1349,10 @@ const App = () => {
 
         // Full date range: En erken log tarihinden (veya filterStartDate) bugüne/filterEndDate'e kadar
         // böylece hangi ay seçilirse seçilsin (Mayıs, Haziran, Temmuz, Ağustos, Eylül vb.) tüm geçmiş saatlik veriler hesaplanmış olur.
-        const startDateStr = filterStartDate < earliestLogDate ? filterStartDate : earliestLogDate;
-        const endDateStr = filterEndDate > todayStr ? filterEndDate : todayStr;
+        const effectiveStartFilter = overrideStart || filterStartDate;
+        const effectiveEndFilter = overrideEnd || filterEndDate;
+        const startDateStr = effectiveStartFilter < earliestLogDate ? effectiveStartFilter : earliestLogDate;
+        const endDateStr = effectiveEndFilter > todayStr ? effectiveEndFilter : todayStr;
         
         const startDateObj = new Date(startDateStr);
         const endDateObj = new Date(endDateStr);
@@ -1597,6 +1599,18 @@ const App = () => {
   const handleSearchActivities = () => {
     setIsFetchingActivities(true);
     fetchPastLogs().finally(() => setIsFetchingActivities(false));
+  };
+
+  const handleApplySeasonPreset = (season: 'summer' | 'winter') => {
+    const currentYear = new Date().getFullYear();
+    // Yaz Dönemi: İçinde bulunulan yıl 1 Mayıs - 1 Kasım
+    // Kış Dönemi: İçinde bulunulan yıl 1 Kasım - Sonraki yıl 30 Nisan (1 Mayıs dahil değil)
+    const nextStart = season === 'summer' ? `${currentYear}-05-01` : `${currentYear}-11-01`;
+    const nextEnd = season === 'summer' ? `${currentYear}-11-01` : `${currentYear + 1}-04-30`;
+    setFilterStartDate(nextStart);
+    setFilterEndDate(nextEnd);
+    setIsFetchingActivities(true);
+    fetchPastLogs(nextStart, nextEnd).finally(() => setIsFetchingActivities(false));
   };
 
   const runGlobalSync = useCallback(async (targetType?: string) => {
@@ -2258,9 +2272,46 @@ const App = () => {
               <input type="date" value={filterEndDate} onChange={(e) => setFilterEndDate(e.target.value)} className="bg-black/60 text-white px-4 py-2.5 rounded-xl border border-white/10 outline-none font-bold focus:border-emerald-500 transition-all text-xs [color-scheme:dark]" />
             </div>
             <div className="flex flex-col justify-end">
-              <button onClick={handleSearchActivities} disabled={isFetchingActivities} className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-xl disabled:opacity-50 h-[38px]">
-                {isFetchingActivities ? 'BEKLENİYOR...' : 'ARA'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {(() => {
+                  const yr = new Date().getFullYear();
+                  const isSummerActive = filterStartDate === `${yr}-05-01` && filterEndDate === `${yr}-11-01`;
+                  const isWinterActive = filterStartDate === `${yr}-11-01` && filterEndDate === `${yr + 1}-04-30`;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleApplySeasonPreset('summer')}
+                        disabled={isFetchingActivities}
+                        title={`Yaz Dönemi: 01.05.${yr} - 01.11.${yr}`}
+                        className={`px-4 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-wider transition-all shadow-lg border h-[38px] cursor-pointer disabled:opacity-50 ${
+                          isSummerActive
+                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            : 'bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'
+                        }`}
+                      >
+                        Yaz Dönemi
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplySeasonPreset('winter')}
+                        disabled={isFetchingActivities}
+                        title={`Kış Dönemi: 01.11.${yr} - 30.04.${yr + 1}`}
+                        className={`px-4 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-wider transition-all shadow-lg border h-[38px] cursor-pointer disabled:opacity-50 ${
+                          isWinterActive
+                            ? 'bg-sky-500 text-slate-950 border-sky-300'
+                            : 'bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border-sky-500/40'
+                        }`}
+                      >
+                        Kış Dönemi
+                      </button>
+                    </>
+                  );
+                })()}
+                <button onClick={handleSearchActivities} disabled={isFetchingActivities} className="bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-xl disabled:opacity-50 h-[38px] cursor-pointer">
+                  {isFetchingActivities ? 'BEKLENİYOR...' : 'ARA'}
+                </button>
+              </div>
             </div>
           </>
         ) : (

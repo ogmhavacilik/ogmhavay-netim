@@ -753,14 +753,38 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
         )}
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto relative">
         <table id="activity-table" className="w-full border-collapse border-[1.5px] border-black text-[10px] bg-white font-sans">
           <thead>
             <tr className="bg-white">
-              <th rowSpan={2} className="border border-black px-1 py-1 w-10 uppercase font-black text-[9px]">SIRA NO</th>
-              <th rowSpan={2} className="border border-black px-1 py-1 w-[110px] uppercase font-black text-[9px]">KUYRUK NO</th>
-              <th rowSpan={2} className="border border-black px-1 py-1 w-[120px] uppercase font-black text-[9px]">HAVA ARACI TİPİ</th>
-              <th rowSpan={2} className="border border-black px-1 py-1 w-[100px] uppercase font-black text-[9px]">ÇAĞRI KODU</th>
+              <th
+                rowSpan={2}
+                className="border border-black px-1 py-1 uppercase font-black text-[9px] sticky z-[110] bg-white"
+                style={{ left: '0px', width: '44px', minWidth: '44px', maxWidth: '44px', boxShadow: 'inset 1px 0 0 #000, inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
+              >
+                SIRA NO
+              </th>
+              <th
+                rowSpan={2}
+                className="border border-black px-1 py-1 uppercase font-black text-[9px] sticky z-[110] bg-white"
+                style={{ left: '44px', width: '110px', minWidth: '110px', maxWidth: '110px', boxShadow: 'inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
+              >
+                KUYRUK NO
+              </th>
+              <th
+                rowSpan={2}
+                className="border border-black px-1 py-1 uppercase font-black text-[9px] sticky z-[110] bg-white"
+                style={{ left: '154px', width: '120px', minWidth: '120px', maxWidth: '120px', boxShadow: 'inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
+              >
+                HAVA ARACI TİPİ
+              </th>
+              <th
+                rowSpan={2}
+                className="border border-black px-1 py-1 uppercase font-black text-[9px] sticky z-[110] bg-white"
+                style={{ left: '274px', width: '100px', minWidth: '100px', maxWidth: '100px', boxShadow: 'inset -2px 0 0 #334155, inset 0 -1px 0 #000' }}
+              >
+                ÇAĞRI KODU
+              </th>
               {isHourlyView ? (
                 hours.map((hour, idx) => (
                   <th key={idx} rowSpan={2} className="border border-black w-8 text-center font-bold min-w-[32px] text-[8px] bg-white h-16">
@@ -867,16 +891,18 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                       };
 
                       return (
-                        <tr key={idx} className={`h-7 hover:bg-gray-50 ${showTypeTd && idx > 0 ? 'border-t-2 border-t-slate-800' : ''}`}>
+                        <tr key={idx} className={`group h-7 hover:bg-gray-50 ${showTypeTd && idx > 0 ? 'border-t-2 border-t-slate-800' : ''}`}>
                           <td
-                            className="border border-black text-center font-black px-1 text-gray-900"
+                            className="border border-black text-center font-black px-1 text-gray-900 sticky z-[58] bg-white group-hover:bg-gray-50"
+                            style={{ left: '0px', width: '44px', minWidth: '44px', maxWidth: '44px', boxShadow: 'inset 1px 0 0 #000, inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
                             onDoubleClick={handleOpenRowDeviation}
                             title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
                           >
                             {globalIndex}
                           </td>
                           <td
-                            className="border border-black text-center font-bold px-1 cursor-pointer"
+                            className="border border-black text-center font-bold px-1 cursor-pointer sticky z-[58] bg-white group-hover:bg-gray-50 whitespace-nowrap"
+                            style={{ left: '44px', width: '110px', minWidth: '110px', maxWidth: '110px', boxShadow: 'inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
                             onDoubleClick={handleOpenRowDeviation}
                             title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
                           >
@@ -896,7 +922,8 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                         {showTypeTd && (
                           <td 
                             rowSpan={typeSpan} 
-                            className="border border-black border-r-2 border-r-slate-400 text-center px-1.5 py-1 font-bold bg-slate-50 uppercase shadow-sm"
+                            className="border border-black text-center px-1.5 py-1 font-bold bg-slate-50 uppercase sticky z-[58]"
+                            style={{ left: '154px', width: '120px', minWidth: '120px', maxWidth: '120px', boxShadow: 'inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
                           >
                             <div className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                               {isHelicopterType(act.tip) ? (
@@ -909,7 +936,8 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                           </td>
                         )}
                         <td
-                          className="border border-black text-center font-bold px-1"
+                          className="border border-black text-center font-bold px-1 sticky z-[58] bg-white group-hover:bg-gray-50 whitespace-nowrap"
+                          style={{ left: '274px', width: '100px', minWidth: '100px', maxWidth: '100px', boxShadow: 'inset -2px 0 0 #334155, inset 0 -1px 0 #000' }}
                           onDoubleClick={handleOpenRowDeviation}
                           title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
                         >

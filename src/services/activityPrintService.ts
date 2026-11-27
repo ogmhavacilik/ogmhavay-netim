@@ -4,8 +4,10 @@ export interface PrintActivityOptions {
 
 /**
  * Faaliyet Çizelgesi (#activity-table + #activity-notes-section) çıktısını
- * arka planda web sayfası olarak hazırlayıp yatay A4 (üst/alt/yan kenar boşluğu 0)
- * genişliğe sığacak şekilde 1 veya daha fazla yatay sayfaya bölerek doğrudan yazdırır.
+ * yatayda A4 kağıtlar yan yana yapıştırılacak şekilde (tarih doğrusu boyunca) hazırlar:
+ * - "SIRA NO, KUYRUK NO, HAVA ARACI TİPİ, ÇAĞRI KODU" sütunları yalnızca ilk sayfada (Bölüm 1) yer alır,
+ *   devam sayfalarında tekrarlanmaz.
+ * - 3 aya kadar (<= 96 gün) çizelgeyi toplam 2 sayfaya sığdırır ve tüm sayfaları aynı dikey ölçekle hizalar.
  */
 export function printActivityGrid(options: PrintActivityOptions = {}) {
   const table = document.getElementById('activity-table') as HTMLTableElement | null;
@@ -34,37 +36,82 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
   const summaryLeafCount = hasSummary ? 9 : 0;
   const totalDynamicCols = Math.max(0, r1Cells.length - fixedLeftCount - summaryHeaderCount);
 
-  // Yatayda her sayfaya okunaklı sığacak maksimum gün/saat sütun sayısı
-  const MAX_COLS_PER_PAGE = 32;
-  const chunkCount = totalDynamicCols > 34 ? Math.ceil(totalDynamicCols / 30) : 1;
-  const colsPerChunk = chunkCount === 1 ? totalDynamicCols : Math.ceil(totalDynamicCols / chunkCount);
+  // Sticky / ekran CSS kalıntılarını temizleyen yardımcı
+  const sanitizePrintCellStyle = (el: HTMLElement, isLeftCol: boolean) => {
+    el.classList.remove('sticky');
+    el.style.position = '';
+    el.style.left = '';
+    el.style.boxShadow = '';
+    if (isLeftCol) {
+      el.style.width = '';
+      el.style.minWidth = '';
+      el.style.maxWidth = '';
+    }
+  };
 
+  // Yatayda sayfa bölme planı:
+  // - 1 aya kadar (<= 34 gün): 1 sayfa
+  // - 3 aya kadar (35 - 96 gün): 2 sayfa (Bölüm 1: Sol kimlik + ilk tarihler, Bölüm 2: Kalan tarihler + özet)
+  // - 3 aydan uzun (> 96 gün): her sayfada ~48 gün
+  let chunkRanges: Array<{ start: number; end: number }> = [];
+  if (totalDynamicCols <= 34) {
+    chunkRanges = [{ start: 0, end: totalDynamicCols - 1 }];
+  } else if (totalDynamicCols <= 96) {
+    // 2 sayfada görsel genişliği dengelemek için: Sayfa 1'de 4 kimlik sütunu var, Sayfa 2'de 9 dar özet sütunu var
+    const firstChunkCols = Math.min(
+      totalDynamicCols - 1,
+      Math.max(1, Math.ceil((totalDynamicCols + (hasSummary ? 2 : 0)) / 2))
+    );
+    chunkRanges = [
+      { start: 0, end: firstChunkCols - 1 },
+      { start: firstChunkCols, end: totalDynamicCols - 1 },
+    ];
+  } else {
+    const chunkCount = Math.ceil(totalDynamicCols / 48);
+    const colsPerChunk = Math.ceil(totalDynamicCols / chunkCount);
+    for (let i = 0; i < chunkCount; i++) {
+      const start = i * colsPerChunk;
+      const end = Math.min(totalDynamicCols - 1, (i + 1) * colsPerChunk - 1);
+      if (start <= end) {
+        chunkRanges.push({ start, end });
+      }
+    }
+  }
+
+  const chunkCount = chunkRanges.length;
   const chunksHtml: string[] = [];
   const allBodyRows = Array.from(tbody.querySelectorAll('tr'));
 
   for (let chunkIdx = 0; chunkIdx < chunkCount; chunkIdx++) {
-    const cStart = chunkIdx * colsPerChunk;
-    const cEnd = Math.min(totalDynamicCols - 1, (chunkIdx + 1) * colsPerChunk - 1);
+    const { start: cStart, end: cEnd } = chunkRanges[chunkIdx];
     const curCols = Math.max(0, cEnd - cStart + 1);
+    const isFirstChunk = chunkIdx === 0;
     const isLastChunk = chunkIdx === chunkCount - 1;
+    // Sol kimlik kolonları (SIRA NO, KUYRUK NO, HAVA ARACI TİPİ, ÇAĞRI KODU) YALNIZCA ilk sayfada basılır
+    const includeLeftFixed = isFirstChunk;
 
     // 1. THEAD oluştur
     const chunkThead = document.createElement('thead');
     const newHr1 = document.createElement('tr');
     newHr1.className = headerRow1.className;
 
-    // Sol sabit 4 başlık
-    for (let i = 0; i < fixedLeftCount; i++) {
-      const thClone = r1Cells[i].cloneNode(true) as HTMLTableCellElement;
-      if (!isLastChunk || !hasSummary) {
-        thClone.removeAttribute('rowspan');
+    if (includeLeftFixed) {
+      for (let i = 0; i < fixedLeftCount; i++) {
+        const thClone = r1Cells[i].cloneNode(true) as HTMLTableCellElement;
+        sanitizePrintCellStyle(thClone, true);
+        thClone.classList.add('id-header-th');
+        if (!isLastChunk || !hasSummary) {
+          thClone.removeAttribute('rowspan');
+        }
+        newHr1.appendChild(thClone);
       }
-      newHr1.appendChild(thClone);
     }
 
     // Sayfadaki tarih/saat başlıkları
     for (let d = cStart; d <= cEnd; d++) {
       const thClone = r1Cells[fixedLeftCount + d].cloneNode(true) as HTMLTableCellElement;
+      sanitizePrintCellStyle(thClone, false);
+      thClone.classList.add('date-header-th');
       if (!isLastChunk || !hasSummary) {
         thClone.removeAttribute('rowspan');
       }
@@ -74,7 +121,9 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     // Son sayfadaysa özet başlıkları ekle
     if (isLastChunk && hasSummary) {
       for (let s = r1Cells.length - summaryHeaderCount; s < r1Cells.length; s++) {
-        newHr1.appendChild(r1Cells[s].cloneNode(true));
+        const sumTh = r1Cells[s].cloneNode(true) as HTMLTableCellElement;
+        sanitizePrintCellStyle(sumTh, false);
+        newHr1.appendChild(sumTh);
       }
     }
     chunkThead.appendChild(newHr1);
@@ -95,21 +144,36 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
       const isSummaryTotalRow = firstCellColSpan > 4;
 
       if (isSummaryTotalRow) {
+        const isGrandTotal = origRow.className.includes('bg-gray-900') || (origCells[0]?.textContent || '').includes('GENEL TOPLAM');
+        newRow.classList.add(isGrandTotal ? 'print-grand-total-row' : 'print-total-row');
+
         const labelTd = origCells[0].cloneNode(true) as HTMLTableCellElement;
-        labelTd.colSpan = fixedLeftCount + curCols;
+        sanitizePrintCellStyle(labelTd, false);
+        labelTd.colSpan = (includeLeftFixed ? fixedLeftCount : 0) + curCols;
+        if (!isLastChunk) {
+          labelTd.textContent = isFirstChunk ? (origCells[0].textContent || '') : '';
+        }
         newRow.appendChild(labelTd);
 
         if (isLastChunk && hasSummary) {
           for (let ci = 1; ci < origCells.length; ci++) {
-            newRow.appendChild(origCells[ci].cloneNode(true));
+            const sumTd = origCells[ci].cloneNode(true) as HTMLTableCellElement;
+            sanitizePrintCellStyle(sumTd, false);
+            newRow.appendChild(sumTd);
           }
         }
       } else {
+        newRow.classList.add('print-data-row');
         const trailingCount = hasSummary ? summaryLeafCount : 0;
         const idColCount = Math.max(0, origCells.length - totalDynamicCols - trailingCount);
 
-        for (let i = 0; i < idColCount; i++) {
-          newRow.appendChild(origCells[i].cloneNode(true));
+        if (includeLeftFixed) {
+          for (let i = 0; i < idColCount; i++) {
+            const idTd = origCells[i].cloneNode(true) as HTMLTableCellElement;
+            sanitizePrintCellStyle(idTd, true);
+            idTd.classList.add('id-data-td');
+            newRow.appendChild(idTd);
+          }
         }
 
         for (let d = cStart; d <= cEnd; d++) {
@@ -117,6 +181,8 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           const origTd = origCells[tdIdx];
           if (!origTd) continue;
           const tdClone = origTd.cloneNode(true) as HTMLTableCellElement;
+          sanitizePrintCellStyle(tdClone, false);
+          tdClone.classList.add('date-data-td');
 
           // Eğer çoklu sütuna taşan planlı bakım / sapma etiketi parça sınırını aşıyorsa kırp
           const spanWrappers = tdClone.querySelectorAll('[data-span-cols]');
@@ -135,7 +201,10 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         if (isLastChunk && hasSummary) {
           const startSummary = origCells.length - trailingCount;
           for (let s = startSummary; s < origCells.length; s++) {
-            newRow.appendChild(origCells[s].cloneNode(true));
+            const sumTd = origCells[s].cloneNode(true) as HTMLTableCellElement;
+            sanitizePrintCellStyle(sumTd, false);
+            sumTd.classList.add('summary-data-td');
+            newRow.appendChild(sumTd);
           }
         }
       }
@@ -144,7 +213,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     });
 
     const chunkTable = document.createElement('table');
-    chunkTable.className = 'activity-print-table';
+    chunkTable.className = `activity-print-table ${includeLeftFixed ? 'has-left-cols' : 'continuation-cols'}`;
     chunkTable.appendChild(chunkThead);
     chunkTable.appendChild(chunkTbody);
 
@@ -174,7 +243,6 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     `;
   }
 
-  // Geçerli stil kuralları (Tailwind bağımsız, yazdırmada tüm renkler & dikey tarihler eksiksiz çıkar)
   const fullHtml = `
     <!DOCTYPE html>
     <html lang="tr">
@@ -205,7 +273,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .print-chunk {
           width: max-content;
           min-width: 100%;
-          margin-bottom: 6px;
+          margin-bottom: 4px;
         }
         .page-break {
           page-break-after: always;
@@ -216,27 +284,30 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           justify-content: space-between;
           align-items: center;
           border-bottom: 2px solid #064e3b;
-          padding-bottom: 3px;
-          margin-bottom: 4px;
+          padding-bottom: 2px;
+          margin-bottom: 3px;
+          height: 20px;
         }
         .chunk-org {
-          font-size: 8.5px;
+          font-size: 8px;
           font-weight: 800;
           color: #065f46;
           text-transform: uppercase;
-          letter-spacing: 0.5px;
+          letter-spacing: 0.4px;
+          white-space: nowrap;
         }
         .chunk-title {
-          font-size: 11px;
+          font-size: 10px;
           font-weight: 900;
           color: #0f172a;
           text-transform: uppercase;
+          white-space: nowrap;
         }
         table.activity-print-table {
           width: 100%;
           border-collapse: collapse;
           border: 1.5px solid #000000;
-          font-size: 9px;
+          font-size: 8.5px;
           background: #ffffff;
         }
         table.activity-print-table th,
@@ -247,12 +318,43 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           padding: 1px 2px;
           position: relative;
         }
-        table.activity-print-table tr {
+        table.activity-print-table thead {
+          display: table-header-group;
+          height: 54px;
+        }
+        table.activity-print-table th.date-header-th,
+        table.activity-print-table th.id-header-th {
+          height: 54px;
+        }
+        table.activity-print-table th.date-header-th,
+        table.activity-print-table td.date-data-td {
+          min-width: 22px;
+          width: 22px;
+          padding: 1px;
+        }
+        table.activity-print-table td.id-data-td {
+          white-space: nowrap;
+          padding: 1px 3px;
+        }
+        table.activity-print-table tr.print-data-row {
+          height: 19px;
           break-inside: avoid;
           page-break-inside: avoid;
         }
-        table.activity-print-table thead {
-          display: table-header-group;
+        table.activity-print-table tr.print-data-row td > div.min-h-\\[24px\\] {
+          min-height: 16px !important;
+        }
+        table.activity-print-table tr.print-total-row {
+          height: 17px;
+          font-weight: 900;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        table.activity-print-table tr.print-grand-total-row {
+          height: 21px;
+          font-weight: 900;
+          break-inside: avoid;
+          page-break-inside: avoid;
         }
         /* Dikey tarih sütun başlıkları */
         .\\[writing-mode\\:vertical-lr\\] {
@@ -260,9 +362,9 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           transform: rotate(180deg);
           white-space: nowrap;
           margin: 0 auto;
-          font-size: 8px;
-          line-height: 1.1;
-          padding: 2px 0;
+          font-size: 7.5px;
+          line-height: 1.05;
+          padding: 1px 0;
         }
         .relative { position: relative; }
         .absolute { position: absolute; }
@@ -273,7 +375,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .inline-flex { display: inline-flex; }
         .items-center { align-items: center; }
         .justify-center { justify-content: center; }
-        .gap-1\\.5 { gap: 4px; }
+        .gap-1\\.5 { gap: 3px; }
         .whitespace-nowrap { white-space: nowrap; }
         .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .text-red-600 { color: #dc2626 !important; }
@@ -282,40 +384,56 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .font-black { font-weight: 900; }
         .font-bold { font-weight: 700; }
         .uppercase { text-transform: uppercase; }
-        .hidden, svg { /* ikon boyutlarını kontrol altında tut */ }
         table.activity-print-table svg {
-          width: 10px;
-          height: 10px;
+          width: 9px;
+          height: 9px;
           flex-shrink: 0;
         }
-        /* Alt Notlar & Açıklamalar Bölümü */
+        /* Alt Notlar & Açıklamalar Bölümü (2 sayfa hedefine sığacak kompakt düzen) */
         .print-notes-block {
-          margin-top: 8px;
+          margin-top: 5px;
           width: 100%;
           page-break-inside: avoid;
           break-inside: avoid;
-          font-size: 9.5px;
+          font-size: 8px;
+        }
+        .print-notes-block #activity-notes-section {
+          margin-top: 0 !important;
+          padding: 6px 8px !important;
+          border-radius: 8px !important;
+        }
+        .print-notes-block h4 {
+          font-size: 9px !important;
+          margin-bottom: 5px !important;
         }
         .print-notes-block .grid {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 10px;
-          margin-bottom: 8px;
+          gap: 6px;
+          margin-bottom: 5px !important;
         }
         .print-notes-block .grid.md\\:grid-cols-2 {
           grid-template-columns: repeat(2, minmax(0, 1fr));
+          margin-top: 4px !important;
         }
-        .print-notes-block .flex { display: flex; align-items: center; gap: 6px; }
-        .print-notes-block .flex-col { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+        .print-notes-block .w-10.h-10 {
+          width: 20px !important;
+          height: 20px !important;
+          font-size: 8px !important;
+        }
+        .print-notes-block .flex { display: flex; align-items: center; gap: 5px; }
+        .print-notes-block .flex-col { display: flex; flex-direction: column; gap: 3px; align-items: stretch; }
+        .print-notes-block .space-y-3 > * + * { margin-top: 3px !important; }
+        .print-notes-block p { font-size: 7.5px !important; line-height: 1.2 !important; }
         .print-notes-block table {
           width: 100%;
           border-collapse: collapse;
-          font-size: 8.5px;
-          margin-top: 6px;
+          font-size: 7.5px;
+          margin-top: 4px;
         }
         .print-notes-block th, .print-notes-block td {
           border: 1px solid #cbd5e1;
-          padding: 3px 5px;
+          padding: 2px 4px;
           text-align: left;
         }
         .print-notes-block th {
@@ -373,21 +491,52 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     }
 
     try {
-      // A4 Landscape @ 96dpi ≈ 1122px genişlik (kenar payı dahil 1106px)
+      // A4 Landscape @ 96dpi ≈ 1122x793px (kenar payı dahil 1106x776px)
       const availW = 1106;
+      const availH = 776;
       const chunks = Array.from(doc.querySelectorAll('.print-chunk')) as HTMLElement[];
+
+      // Tüm sayfalar yatayda yan yana yapıştırıldığında satırların birebir hizalanması için
+      // en geniş chunk'a göre tek bir ortak ölçek (minWidthScale) hesaplanıp hepsine uygulanır.
+      let minWidthScale = 1;
       chunks.forEach((chunk) => {
         const cw = chunk.scrollWidth || availW;
-        const scale = Math.min(1, availW / cw);
-        if (scale < 1) {
-          (chunk.style as any).zoom = scale.toFixed(4);
+        const s = Math.min(1, availW / cw);
+        if (s < minWidthScale) minWidthScale = s;
+      });
+
+      // Her chunk'ın dikeyde tek sayfaya sığmasını da garanti et
+      let finalScale = minWidthScale;
+      chunks.forEach((chunk) => {
+        const ch = chunk.scrollHeight || availH;
+        const hs = Math.min(1, (availH - 8) / ch);
+        if (hs < finalScale) finalScale = hs;
+      });
+
+      chunks.forEach((chunk) => {
+        if (finalScale < 1) {
+          (chunk.style as any).zoom = finalScale.toFixed(4);
         }
       });
 
       const notes = doc.querySelector('.print-notes-block') as HTMLElement | null;
+      const lastChunk = chunks[chunks.length - 1];
       if (notes) {
         const nw = notes.scrollWidth || availW;
-        const nScale = Math.min(1, availW / nw);
+        let nScale = Math.min(1, availW / nw);
+
+        if (lastChunk) {
+          const lastChunkBottom = (lastChunk.scrollHeight || 0) * finalScale + 12;
+          const remainingH = Math.max(0, availH - lastChunkBottom);
+          const nh = notes.scrollHeight || 1;
+          if (remainingH > 80 && nh * nScale > remainingH) {
+            const fitNotesH = remainingH / nh;
+            if (fitNotesH >= 0.55) {
+              nScale = Math.min(nScale, fitNotesH);
+            }
+          }
+        }
+
         if (nScale < 1) {
           (notes.style as any).zoom = nScale.toFixed(4);
         }
