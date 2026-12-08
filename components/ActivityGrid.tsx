@@ -1095,9 +1095,34 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
 
                             const hasDeviationContext = Boolean(activeAnalysis || activePreSapma || activePostSapma);
 
+                            const isPastOrTodayForStat = todayIndex === -1 ? (date <= currentTime) : (dIdx <= todayIndex);
+                            let statBucket: 'future' | 'missing' | 'olmadi' | 'faal' | 'fy' | 'bakim' | 'ariza' = 'future';
+                            if (isPastOrTodayForStat) {
+                              if (status === undefined || status === '') {
+                                statBucket = 'missing';
+                              } else if (status === 'X') {
+                                statBucket = 'olmadi';
+                              } else if (status === 'F') {
+                                statBucket = 'faal';
+                              } else if (status === 'FY') {
+                                statBucket = 'fy';
+                              } else {
+                                const streakLen = getStreakLengthAt(act, dateStrKey, date);
+                                if (streakLen <= 3) {
+                                  statBucket = 'faal';
+                                } else if (['B', 'BB', 'TBU', 'KM', 'TB'].includes(status)) {
+                                  statBucket = 'bakim';
+                                } else {
+                                  statBucket = 'ariza';
+                                }
+                              }
+                            }
+
                             return (
                               <td 
                                 key={dIdx} 
+                                data-date-key={dateStrKey}
+                                data-stat-bucket={statBucket}
                                 className={`border border-black text-center text-[10px] relative ${getStatusClass(status, isKarma)} cursor-pointer hover:opacity-80 ${dIdx === todayIndex ? 'bg-red-50/10' : ''}`} 
                                 style={getStatusStyle(status, isKarma)}
                                 onClick={() => {
@@ -1205,6 +1230,11 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                 {/* YEŞİL FLU SAPMA ALANI OVERLAY (Planlı Kutunun Önünde/Arkasında Taşan Sarı Bakım Alanı) */}
                                 {sapmaOverlayRange && (
                                   <div
+                                    data-sapma-overlay="1"
+                                    data-sapma-start={sapmaOverlayRange.start}
+                                    data-sapma-end={sapmaOverlayRange.end}
+                                    data-sapma-days={String(sapmaOverlayRange.days)}
+                                    data-sapma-post={activePostSapma && !activePreSapma ? '1' : '0'}
                                     className="absolute inset-0 pointer-events-none z-[24]"
                                     style={{
                                       backgroundColor: 'rgba(34, 197, 94, 0.30)',
@@ -1217,6 +1247,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                     {isSapmaStart && sapmaSpanCols > 0 && (
                                       <div
                                         data-span-cols={sapmaSpanCols}
+                                        data-span-kind="sapma"
                                         className="absolute inset-y-0 left-0 flex items-center justify-center pointer-events-none z-[36] overflow-hidden px-0.5"
                                         style={{ width: `calc(${sapmaSpanCols * 100}% + ${(sapmaSpanCols - 1)}px)` }}
                                       >
@@ -1236,6 +1267,11 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                 {/* PLANLI BAKIM TAKİP CETVELİ ŞEFFAF TURUNCU ALAN OVERLAY */}
                                 {activePlanned && (
                                   <div
+                                    data-planned-overlay="1"
+                                    data-planned-id={activePlanned.id || `${activePlanned.startDate}_${activePlanned.endDate}_${activePlanned.maintenanceType || ''}`}
+                                    data-planned-label={activePlanned.maintenanceType || 'PLANLI BAKIM'}
+                                    data-planned-start={activePlanned.startDate}
+                                    data-planned-end={activePlanned.endDate}
                                     className="absolute inset-0 pointer-events-none z-[25]"
                                     style={{
                                       backgroundColor: lateStartRange ? 'rgba(34, 197, 94, 0.22)' : 'rgba(249, 115, 22, 0.28)',
@@ -1248,6 +1284,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                     {isLateStartBadgeStart && lateStartRange && lateStartSpanCols > 0 && (
                                       <div
                                         data-span-cols={lateStartSpanCols}
+                                        data-span-kind="late"
                                         className="absolute top-0 left-0 flex items-center justify-center pointer-events-none z-[37] overflow-hidden px-0.5 pt-0.5"
                                         style={{ width: `calc(${lateStartSpanCols * 100}% + ${(lateStartSpanCols - 1)}px)` }}
                                       >
@@ -1262,6 +1299,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                     {isPlannedStart && plannedSpanCols > 0 && (
                                       <div
                                         data-span-cols={plannedSpanCols}
+                                        data-span-kind="planned"
                                         className="absolute inset-y-0 left-0 flex items-center justify-center pointer-events-none z-[35] overflow-hidden px-1"
                                         style={{ width: `calc(${plannedSpanCols * 100}% + ${(plannedSpanCols - 1)}px)` }}
                                       >

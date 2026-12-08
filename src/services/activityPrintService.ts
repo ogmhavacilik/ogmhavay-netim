@@ -95,11 +95,11 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
 
   const chunkCount = chunkRanges.length;
 
-  // Her sayfa 1 ay (max 28-31 gün) olduğu için okunaklı gün sütunu genişliği
+  // Her sayfa 1 ay (max 28-31 gün + 4 kimlik + 9 özet sütunu) olduğu için okunaklı ve A4 yataya sığan gün sütunu genişliği
   const maxColsInAnyChunk = Math.max(1, ...chunkRanges.map((r) => Math.max(1, r.end - r.start + 1)));
-  const dateColPx = maxColsInAnyChunk >= 40 ? 16 : 22;
-  const dateFontPx = maxColsInAnyChunk >= 40 ? 7.5 : 8.5;
-  const cellFontPx = maxColsInAnyChunk >= 40 ? 8.5 : 9;
+  const dateColPx = maxColsInAnyChunk >= 40 ? 16 : 20;
+  const dateFontPx = maxColsInAnyChunk >= 40 ? 7.5 : 8;
+  const cellFontPx = maxColsInAnyChunk >= 40 ? 8.5 : 8.5;
 
   const chunksHtml: string[] = [];
   const allBodyRows = Array.from(tbody.querySelectorAll('tr'));
@@ -107,9 +107,10 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
   for (let chunkIdx = 0; chunkIdx < chunkCount; chunkIdx++) {
     const { start: cStart, end: cEnd, label: chunkMonthLabel } = chunkRanges[chunkIdx];
     const curCols = Math.max(0, cEnd - cStart + 1);
-    const isLastChunk = chunkIdx === chunkCount - 1;
     // Her ay sayfasının başında SIRA NO, KUYRUK NO, HAVA ARACI TİPİ ve ÇAĞRI KODU başlıkları yer alır
     const includeLeftFixed = true;
+    // Her ay sayfasının sonunda o aya ait rakamsal özet sütunları yer alır
+    const includeSummary = hasSummary;
 
     // 1. THEAD oluştur
     const chunkThead = document.createElement('thead');
@@ -125,7 +126,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         if (i === 0) {
           thClone.innerHTML = 'SIRA<br/>NO';
         }
-        if (!isLastChunk || !hasSummary) {
+        if (!includeSummary) {
           thClone.removeAttribute('rowspan');
         }
         newHr1.appendChild(thClone);
@@ -137,14 +138,14 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
       const thClone = r1Cells[fixedLeftCount + d].cloneNode(true) as HTMLTableCellElement;
       sanitizePrintCellStyle(thClone, false);
       thClone.classList.add('date-header-th');
-      if (!isLastChunk || !hasSummary) {
+      if (!includeSummary) {
         thClone.removeAttribute('rowspan');
       }
       newHr1.appendChild(thClone);
     }
 
-    // Son sayfadaysa özet başlıkları ekle
-    if (isLastChunk && hasSummary) {
+    // Her ay sayfasının sonuna özet başlıkları ekle
+    if (includeSummary) {
       for (let s = r1Cells.length - summaryHeaderCount; s < r1Cells.length; s++) {
         const sumTh = r1Cells[s].cloneNode(true) as HTMLTableCellElement;
         sanitizePrintCellStyle(sumTh, false);
@@ -154,9 +155,23 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     }
     chunkThead.appendChild(newHr1);
 
-    if (isLastChunk && headerRow2) {
+    if (includeSummary && headerRow2) {
       chunkThead.appendChild(headerRow2.cloneNode(true));
     }
+
+    // Aylık grup ve genel toplam sayaçları
+    const createEmptyAccum = () => ({
+      actsCount: 0,
+      daysElapsed: 0,
+      bakim: 0,
+      ariza: 0,
+      olmadi: 0,
+      faal: 0,
+      fy: 0,
+      missing: 0,
+    });
+    let groupAccum = createEmptyAccum();
+    const grandAccum = createEmptyAccum();
 
     // 2. TBODY oluştur
     const chunkTbody = document.createElement('tbody');
@@ -181,13 +196,41 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         labelTd.textContent = origCells[0].textContent || '';
         newRow.appendChild(labelTd);
 
-        if (isLastChunk && hasSummary) {
+        if (includeSummary) {
+          const srcAccum = isGrandTotal ? grandAccum : groupAccum;
+          const totalGF = srcAccum.bakim + srcAccum.ariza + srcAccum.olmadi;
+          const totalFaal = srcAccum.faal + srcAccum.fy;
+          const totalElapsedSlots = srcAccum.actsCount * srcAccum.daysElapsed;
+          const baseDenominator = totalElapsedSlots - srcAccum.olmadi - srcAccum.missing;
+          const pctStr = isGrandTotal
+            ? `%${baseDenominator > 0 ? ((totalFaal / baseDenominator) * 100).toFixed(1) : '0'}`
+            : `${baseDenominator > 0 ? ((totalFaal / baseDenominator) * 100).toFixed(0) : '0'}%`;
+
+          const monthlyValues = [
+            String(srcAccum.bakim),
+            String(srcAccum.ariza),
+            String(srcAccum.olmadi),
+            String(totalGF),
+            String(srcAccum.faal),
+            String(srcAccum.fy),
+            String(totalFaal),
+            String(totalElapsedSlots),
+            pctStr,
+          ];
+
           for (let ci = 1; ci < origCells.length; ci++) {
             const sumTd = origCells[ci].cloneNode(true) as HTMLTableCellElement;
             sanitizePrintCellStyle(sumTd, false);
             sumTd.classList.add('summary-data-td');
+            if (ci - 1 < monthlyValues.length) {
+              sumTd.textContent = monthlyValues[ci - 1];
+            }
             newRow.appendChild(sumTd);
           }
+        }
+
+        if (!isGrandTotal) {
+          groupAccum = createEmptyAccum();
         }
       } else {
         newRow.classList.add('print-data-row');
@@ -208,17 +251,39 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           }
         }
 
+        let rowDaysElapsed = 0;
+        let rowBakim = 0;
+        let rowAriza = 0;
+        let rowOlmadi = 0;
+        let rowFaal = 0;
+        let rowFY = 0;
+        let rowMissing = 0;
+
+        const clonedDateTds: HTMLTableCellElement[] = [];
+
         for (let d = cStart; d <= cEnd; d++) {
           const tdIdx = idColCount + d;
           const origTd = origCells[tdIdx];
           if (!origTd) continue;
+
+          const bucket = origTd.getAttribute('data-stat-bucket') || 'future';
+          if (bucket !== 'future') {
+            rowDaysElapsed++;
+            if (bucket === 'bakim') rowBakim++;
+            else if (bucket === 'ariza') rowAriza++;
+            else if (bucket === 'olmadi') rowOlmadi++;
+            else if (bucket === 'faal') rowFaal++;
+            else if (bucket === 'fy') rowFY++;
+            else if (bucket === 'missing') rowMissing++;
+          }
+
           const tdClone = origTd.cloneNode(true) as HTMLTableCellElement;
           sanitizePrintCellStyle(tdClone, false);
           tdClone.classList.add('date-data-td');
 
-          // Çoklu sütuna taşan planlı bakım / sapma etiketi sayfa sınırını aşıyorsa kırp
-          const spanWrappers = tdClone.querySelectorAll('[data-span-cols]');
-          spanWrappers.forEach((el) => {
+          // Sapma / geç başlangıç çoklu sütun etiketlerini mevcut ay sayfası sınırına göre kırp
+          const nonPlannedSpans = tdClone.querySelectorAll('[data-span-cols]:not([data-span-kind="planned"])');
+          nonPlannedSpans.forEach((el) => {
             const rawSpan = parseInt(el.getAttribute('data-span-cols') || '1', 10);
             const remainingCols = cEnd - d + 1;
             if (rawSpan > remainingCols) {
@@ -227,15 +292,220 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
             }
           });
 
+          clonedDateTds.push(tdClone);
           newRow.appendChild(tdClone);
         }
 
-        if (isLastChunk && hasSummary) {
+        // Planlı bakım turuncu dikdörtgenlerini ay sınırlarına göre açık bırak ve devam ediyorsa "DEVAM EDİYOR →" yaz
+        let localIdx = 0;
+        while (localIdx < clonedDateTds.length) {
+          const firstOverlay = clonedDateTds[localIdx].querySelector('[data-planned-overlay="1"]') as HTMLElement | null;
+          if (!firstOverlay) {
+            localIdx++;
+            continue;
+          }
+
+          const plannedId = firstOverlay.getAttribute('data-planned-id') || '';
+          let runEnd = localIdx;
+          while (runEnd + 1 < clonedDateTds.length) {
+            const nextOverlay = clonedDateTds[runEnd + 1].querySelector('[data-planned-overlay="1"]') as HTMLElement | null;
+            if (nextOverlay && (nextOverlay.getAttribute('data-planned-id') || '') === plannedId) {
+              runEnd++;
+            } else {
+              break;
+            }
+          }
+
+          const runStart = localIdx;
+          const spanCols = runEnd - runStart + 1;
+          const lastOverlay = clonedDateTds[runEnd].querySelector('[data-planned-overlay="1"]') as HTMLElement;
+          const plannedStartDate = firstOverlay.getAttribute('data-planned-start') || '';
+          const plannedEndDate = lastOverlay.getAttribute('data-planned-end') || '';
+          const plannedLabel = firstOverlay.getAttribute('data-planned-label') || 'PLANLI BAKIM';
+          const firstCellDate = clonedDateTds[runStart].getAttribute('data-date-key') || '';
+          const lastCellDate = clonedDateTds[runEnd].getAttribute('data-date-key') || '';
+
+          const continuesFromPrevMonth = Boolean(plannedStartDate && firstCellDate && firstCellDate > plannedStartDate);
+          const continuesToNextMonth = Boolean(plannedEndDate && lastCellDate && lastCellDate < plannedEndDate);
+
+          // Önceki aydan devam ediyorsa sol kenarı, sonraki aya devam ediyorsa sağ kenarı açık bırak
+          firstOverlay.style.borderLeft = continuesFromPrevMonth ? 'none' : '3px solid #c2410c';
+          lastOverlay.style.borderRight = continuesToNextMonth ? 'none' : '3px solid #c2410c';
+          if (continuesFromPrevMonth) {
+            clonedDateTds[runStart].style.borderLeft = '1px dashed #ea580c';
+          }
+          if (continuesToNextMonth) {
+            clonedDateTds[runEnd].style.borderRight = '1px dashed #ea580c';
+          }
+
+          // Mevcut planlı bakım rozetlerini temizle ve bu ayın şeridine göre yeniden yerleştir
+          for (let k = runStart; k <= runEnd; k++) {
+            const ov = clonedDateTds[k].querySelector('[data-planned-overlay="1"]');
+            if (ov) {
+              ov.querySelectorAll('[data-span-kind="planned"]').forEach((el) => el.remove());
+            }
+          }
+
+          const labelBar = document.createElement('div');
+          labelBar.setAttribute('data-span-kind', 'planned');
+          labelBar.setAttribute('data-span-cols', String(spanCols));
+          labelBar.style.position = 'absolute';
+          labelBar.style.top = '0';
+          labelBar.style.bottom = '0';
+          labelBar.style.left = '0';
+          labelBar.style.width = `calc(${spanCols * 100}% + ${spanCols - 1}px)`;
+          labelBar.style.display = 'flex';
+          labelBar.style.alignItems = 'center';
+          labelBar.style.pointerEvents = 'none';
+          labelBar.style.zIndex = '35';
+          labelBar.style.overflow = 'hidden';
+          labelBar.style.padding = '0 2px';
+          labelBar.style.gap = '3px';
+
+          const displayLabel = continuesFromPrevMonth ? `← ${plannedLabel}` : plannedLabel;
+
+          if (continuesToNextMonth) {
+            if (spanCols >= 5) {
+              labelBar.style.justifyContent = 'space-between';
+
+              const typeBadge = document.createElement('span');
+              typeBadge.textContent = displayLabel;
+              typeBadge.style.backgroundColor = 'rgba(234, 88, 12, 0.85)';
+              typeBadge.style.color = '#ffffff';
+              typeBadge.style.fontWeight = '900';
+              typeBadge.style.fontSize = '7.5px';
+              typeBadge.style.lineHeight = '1.1';
+              typeBadge.style.padding = '1px 4px';
+              typeBadge.style.borderRadius = '2px';
+              typeBadge.style.textTransform = 'uppercase';
+              typeBadge.style.overflow = 'hidden';
+              typeBadge.style.textOverflow = 'ellipsis';
+              typeBadge.style.whiteSpace = 'nowrap';
+              typeBadge.style.border = '1px solid rgba(154, 52, 18, 0.6)';
+
+              const contBadge = document.createElement('span');
+              contBadge.textContent = 'DEVAM EDİYOR →';
+              contBadge.style.backgroundColor = '#c2410c';
+              contBadge.style.color = '#ffffff';
+              contBadge.style.fontWeight = '900';
+              contBadge.style.fontSize = '7px';
+              contBadge.style.lineHeight = '1.1';
+              contBadge.style.padding = '1px 4px';
+              contBadge.style.borderRadius = '2px';
+              contBadge.style.textTransform = 'uppercase';
+              contBadge.style.whiteSpace = 'nowrap';
+              contBadge.style.flexShrink = '0';
+              contBadge.style.marginLeft = 'auto';
+
+              labelBar.appendChild(typeBadge);
+              labelBar.appendChild(contBadge);
+            } else if (spanCols >= 3) {
+              labelBar.style.justifyContent = 'flex-end';
+
+              const contBadge = document.createElement('span');
+              contBadge.textContent = 'DEVAM EDİYOR →';
+              contBadge.style.backgroundColor = '#c2410c';
+              contBadge.style.color = '#ffffff';
+              contBadge.style.fontWeight = '900';
+              contBadge.style.fontSize = '6.5px';
+              contBadge.style.lineHeight = '1.1';
+              contBadge.style.padding = '1px 3px';
+              contBadge.style.borderRadius = '2px';
+              contBadge.style.textTransform = 'uppercase';
+              contBadge.style.whiteSpace = 'nowrap';
+              contBadge.style.marginLeft = 'auto';
+
+              labelBar.appendChild(contBadge);
+            } else {
+              labelBar.style.justifyContent = 'flex-end';
+
+              const contBadge = document.createElement('span');
+              contBadge.textContent = 'DEVAM EDİYOR';
+              contBadge.style.backgroundColor = '#c2410c';
+              contBadge.style.color = '#ffffff';
+              contBadge.style.fontWeight = '900';
+              contBadge.style.fontSize = '5.5px';
+              contBadge.style.lineHeight = '1';
+              contBadge.style.padding = '1px 2px';
+              contBadge.style.borderRadius = '2px';
+              contBadge.style.textTransform = 'uppercase';
+              contBadge.style.textAlign = 'right';
+              contBadge.style.whiteSpace = 'normal';
+
+              labelBar.appendChild(contBadge);
+            }
+          } else {
+            labelBar.style.justifyContent = 'center';
+
+            const typeBadge = document.createElement('span');
+            typeBadge.textContent = displayLabel;
+            typeBadge.style.backgroundColor = 'rgba(234, 88, 12, 0.85)';
+            typeBadge.style.color = '#ffffff';
+            typeBadge.style.fontWeight = '900';
+            typeBadge.style.fontSize = '7.5px';
+            typeBadge.style.lineHeight = '1.1';
+            typeBadge.style.padding = '1px 4px';
+            typeBadge.style.borderRadius = '2px';
+            typeBadge.style.textTransform = 'uppercase';
+            typeBadge.style.overflow = 'hidden';
+            typeBadge.style.textOverflow = 'ellipsis';
+            typeBadge.style.whiteSpace = 'nowrap';
+            typeBadge.style.maxWidth = '100%';
+            typeBadge.style.border = '1px solid rgba(154, 52, 18, 0.6)';
+
+            labelBar.appendChild(typeBadge);
+          }
+
+          firstOverlay.appendChild(labelBar);
+          localIdx = runEnd + 1;
+        }
+
+        // Grup ve genel toplam biriktiricilerini güncelle
+        groupAccum.actsCount++;
+        groupAccum.daysElapsed = Math.max(groupAccum.daysElapsed, rowDaysElapsed);
+        groupAccum.bakim += rowBakim;
+        groupAccum.ariza += rowAriza;
+        groupAccum.olmadi += rowOlmadi;
+        groupAccum.faal += rowFaal;
+        groupAccum.fy += rowFY;
+        groupAccum.missing += rowMissing;
+
+        grandAccum.actsCount++;
+        grandAccum.daysElapsed = Math.max(grandAccum.daysElapsed, rowDaysElapsed);
+        grandAccum.bakim += rowBakim;
+        grandAccum.ariza += rowAriza;
+        grandAccum.olmadi += rowOlmadi;
+        grandAccum.faal += rowFaal;
+        grandAccum.fy += rowFY;
+        grandAccum.missing += rowMissing;
+
+        if (includeSummary) {
+          const rowTotalGF = rowBakim + rowAriza + rowOlmadi;
+          const rowTotalFaal = rowFaal + rowFY;
+          const rowBaseDays = rowDaysElapsed - rowOlmadi - rowMissing;
+          const rowPct = rowBaseDays > 0 ? ((rowTotalFaal / rowBaseDays) * 100).toFixed(0) : '0';
+
+          const rowSummaryValues = [
+            String(rowBakim),
+            String(rowAriza),
+            String(rowOlmadi),
+            String(rowTotalGF),
+            String(rowFaal),
+            String(rowFY),
+            String(rowTotalFaal),
+            String(rowDaysElapsed),
+            `${rowPct}%`,
+          ];
+
           const startSummary = origCells.length - trailingCount;
           for (let s = startSummary; s < origCells.length; s++) {
             const sumTd = origCells[s].cloneNode(true) as HTMLTableCellElement;
             sanitizePrintCellStyle(sumTd, false);
             sumTd.classList.add('summary-data-td');
+            const valIdx = s - startSummary;
+            if (valIdx < rowSummaryValues.length) {
+              sumTd.textContent = rowSummaryValues[valIdx];
+            }
             newRow.appendChild(sumTd);
           }
         }
@@ -245,7 +515,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     });
 
     const chunkTable = document.createElement('table');
-    chunkTable.className = `activity-print-table ${chunkCount === 1 ? 'single-page-table' : 'multi-page-table'} ${includeLeftFixed ? 'has-left-cols' : 'continuation-cols'}`;
+    chunkTable.className = `activity-print-table ${chunkCount === 1 ? 'single-page-table' : 'multi-page-table'} has-left-cols`;
     chunkTable.appendChild(chunkThead);
     chunkTable.appendChild(chunkTbody);
 
