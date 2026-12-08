@@ -164,6 +164,18 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     return map;
   }, [plannedMaintenance]);
 
+  const konumByTail = useMemo(() => {
+    const map = new Map<string, string>();
+    fleet.forEach(ac => {
+      const k = String(ac.kuyrukNo || '').trim().toUpperCase();
+      const loc = String(ac.konum || '').trim();
+      if (k && loc && loc !== '-' && loc.toLocaleUpperCase('tr-TR') !== 'YOK') {
+        map.set(k, loc.toLocaleUpperCase('tr-TR'));
+      }
+    });
+    return map;
+  }, [fleet]);
+
   const [tooltip, setTooltip] = useState<{
     kuyrukNo: string;
     tip: string;
@@ -904,6 +916,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                             className="border border-black text-center font-bold px-1 cursor-pointer sticky z-[58] bg-white group-hover:bg-gray-50 whitespace-nowrap"
                             style={{ left: '44px', width: '110px', minWidth: '110px', maxWidth: '110px', boxShadow: 'inset -1px 0 0 #000, inset 0 -1px 0 #000' }}
                             onDoubleClick={handleOpenRowDeviation}
+                            data-konum={konumByTail.get(tailKeyForRow) || ''}
                             title={rowPlannedAnalyses.length > 0 ? 'Planlı bakım sapma analizi için çift tıklayın' : undefined}
                           >
                           {act.kuyrukNo}
@@ -1505,6 +1518,39 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
 
           if (rows.length === 0) return null;
 
+          // Her tip kendi arasında ve filtrelenen tarih aralığında en yakından en uzağa sıralansın
+          const standardTypeOrder = ['C-650', 'B-360', 'Bell-429', 'AT-802', 'T-70'];
+          rows.sort((a, b) => {
+            const tipA = a.act.tip || '';
+            const tipB = b.act.tip || '';
+            const ia = standardTypeOrder.indexOf(tipA);
+            const ib = standardTypeOrder.indexOf(tipB);
+            if (ia !== ib) {
+              if (ia !== -1 && ib !== -1) return ia - ib;
+              if (ia !== -1) return -1;
+              if (ib !== -1) return 1;
+              const cmpTip = tipA.localeCompare(tipB, 'tr');
+              if (cmpTip !== 0) return cmpTip;
+            }
+            const getEffectiveSortDate = (item: { analysis: PlannedDeviationAnalysis }) => {
+              const pS = item.analysis.plannedStart || '';
+              const aS = item.analysis.actualStart || '';
+              const raw = aS && aS < pS ? aS : pS;
+              if (visibleStartKey && raw < visibleStartKey) return visibleStartKey;
+              return raw;
+            };
+            const effA = getEffectiveSortDate(a);
+            const effB = getEffectiveSortDate(b);
+            if (effA !== effB) return effA.localeCompare(effB);
+            const startA = a.analysis.plannedStart || '';
+            const startB = b.analysis.plannedStart || '';
+            if (startA !== startB) return startA.localeCompare(startB);
+            const endA = a.analysis.plannedEnd || '';
+            const endB = b.analysis.plannedEnd || '';
+            if (endA !== endB) return endA.localeCompare(endB);
+            return String(a.act.kuyrukNo || '').localeCompare(String(b.act.kuyrukNo || ''), 'tr');
+          });
+
           return (
             <div id="planned-deviation-notes" className="mt-6 pt-5 border-t-2 border-orange-300">
               <h5 className="text-xs font-black text-orange-900 uppercase tracking-widest mb-3 border-l-4 border-orange-600 pl-3">
@@ -1524,6 +1570,10 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                   </thead>
                   <tbody>
                     {rows.map(({ act, analysis }, rIdx) => {
+                      const prevTip = rIdx > 0 ? rows[rIdx - 1].act.tip : act.tip;
+                      const isNewTypeGroup = rIdx > 0 && act.tip !== prevTip;
+                      const rowKonum = konumByTail.get(String(act.kuyrukNo || '').trim().toUpperCase()) || '';
+
                       const sapmaGunStr = !analysis.actualStart
                         ? 'Henüz Başlamadı'
                         : analysis.startShiftDays === 0
@@ -1547,7 +1597,14 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                       return (
                         <tr
                           key={`${act.kuyrukNo}-${analysis.period.id}-${rIdx}`}
-                          className="hover:bg-orange-50/60 cursor-pointer"
+                          data-tip={act.tip}
+                          data-kuyruk={act.kuyrukNo}
+                          data-konum={rowKonum}
+                          data-planned-start={analysis.plannedStart}
+                          data-planned-end={analysis.plannedEnd}
+                          data-actual-start={analysis.actualStart || ''}
+                          data-actual-end={analysis.actualEnd || ''}
+                          className={`hover:bg-orange-50/60 cursor-pointer ${isNewTypeGroup ? 'border-t-2 border-t-orange-400' : ''}`}
                           onDoubleClick={() => setSelectedPlannedDeviation({ activity: act, analyses: plannedAnalysisByTail.get(String(act.kuyrukNo).trim().toUpperCase()) || [analysis] })}
                         >
                           <td className="border border-slate-300 px-2.5 py-1.5 font-black text-slate-900 whitespace-nowrap">

@@ -57,15 +57,26 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     'TEMMUZ', 'AĞUSTOS', 'EYLÜL', 'EKİM', 'KASIM', 'ARALIK'
   ];
 
-  const chunkRanges: Array<{ start: number; end: number; label: string }> = [];
+  const chunkRanges: Array<{
+    start: number;
+    end: number;
+    label: string;
+    firstDateKey: string;
+    lastDateKey: string;
+  }> = [];
   if (totalDynamicCols > 0) {
     let curKey: string | null = null;
     let curLabel = '';
     let curStart = 0;
+    let curFirstDateKey = '';
+    let curLastDateKey = '';
 
     for (let d = 0; d < totalDynamicCols; d++) {
       const thText = (r1Cells[fixedLeftCount + d]?.textContent || '').trim();
       const dateMatch = thText.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+      const dateKey = dateMatch
+        ? `${dateMatch[3]}-${String(parseInt(dateMatch[2], 10)).padStart(2, '0')}-${String(parseInt(dateMatch[1], 10)).padStart(2, '0')}`
+        : '';
       const monthKey = dateMatch
         ? `${dateMatch[3]}-${String(parseInt(dateMatch[2], 10)).padStart(2, '0')}`
         : 'SINGLE';
@@ -79,37 +90,89 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         curKey = monthKey;
         curLabel = monthLabel;
         curStart = d;
+        curFirstDateKey = dateKey;
+        curLastDateKey = dateKey;
       } else if (monthKey !== curKey) {
-        chunkRanges.push({ start: curStart, end: d - 1, label: curLabel });
+        chunkRanges.push({
+          start: curStart,
+          end: d - 1,
+          label: curLabel,
+          firstDateKey: curFirstDateKey,
+          lastDateKey: curLastDateKey,
+        });
         curKey = monthKey;
         curLabel = monthLabel;
         curStart = d;
+        curFirstDateKey = dateKey;
+        curLastDateKey = dateKey;
+      } else if (dateKey) {
+        curLastDateKey = dateKey;
       }
     }
 
     if (curKey !== null) {
-      chunkRanges.push({ start: curStart, end: totalDynamicCols - 1, label: curLabel });
+      chunkRanges.push({
+        start: curStart,
+        end: totalDynamicCols - 1,
+        label: curLabel,
+        firstDateKey: curFirstDateKey,
+        lastDateKey: curLastDateKey,
+      });
     }
   } else {
-    chunkRanges.push({ start: 0, end: -1, label: '' });
+    chunkRanges.push({ start: 0, end: -1, label: '', firstDateKey: '', lastDateKey: '' });
   }
 
   const chunkCount = chunkRanges.length;
 
-  // Yatay A4 (289mm ≈ 1092px @96dpi): 4 kimlik (236px) + 31 gün (18px = 558px) + 9 özet (293px) = 1087px
-  const LEFT_COL_WIDTHS = [24, 82, 70, 60]; // SIRA NO, KUYRUK NO, HAVA ARACI TİPİ, ÇAĞRI KODU
-  const SUMMARY_COL_WIDTHS = [27, 25, 32, 34, 25, 42, 34, 36, 38]; // 9 özet sütunu (toplam 293px)
+  // Yatay A4 (289mm ≈ 1092px @96dpi): 4 kimlik (246px) + 31 gün (18px = 558px) + 9 özet (283px) = 1087px
+  const LEFT_COL_WIDTHS = [22, 108, 62, 54]; // SIRA NO, KUYRUK NO (KONUM), HAVA ARACI TİPİ, ÇAĞRI KODU
+  const SUMMARY_COL_WIDTHS = [26, 24, 31, 33, 24, 40, 33, 35, 37]; // 9 özet sütunu (toplam 283px)
 
   const maxColsInAnyChunk = Math.max(1, ...chunkRanges.map((r) => Math.max(1, r.end - r.start + 1)));
   const dateColPx = maxColsInAnyChunk >= 40 ? 15 : (hasSummary ? 18 : 28);
   const dateFontPx = maxColsInAnyChunk >= 40 ? 6.5 : 7.5;
   const cellFontPx = maxColsInAnyChunk >= 40 ? 7.5 : 8;
 
+  const plannedNotesEl = document.getElementById('planned-deviation-notes');
+  const plannedNoteThead = plannedNotesEl?.querySelector('table thead') as HTMLTableSectionElement | null;
+  const plannedNoteSourceRows = plannedNotesEl
+    ? (Array.from(plannedNotesEl.querySelectorAll('tbody tr')) as HTMLTableRowElement[])
+    : [];
+
+  const createHorizontalArrowSvg = (compact: boolean): SVGSVGElement => {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('class', 'planned-cont-arrow');
+    const w = compact ? 13 : 22;
+    const h = 10;
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(h));
+    svg.setAttribute('viewBox', '0 0 24 10');
+    svg.style.width = `${w}px`;
+    svg.style.height = `${h}px`;
+    svg.style.flexShrink = '0';
+    svg.style.display = 'block';
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', 'M 1 4 H 15.5 V 1.2 L 23 5 L 15.5 8.8 V 6 H 1 Z');
+    path.setAttribute('fill', '#c2410c');
+    path.setAttribute('stroke', '#ffffff');
+    path.setAttribute('stroke-width', '0.8');
+    svg.appendChild(path);
+    return svg;
+  };
+
   const chunksHtml: string[] = [];
   const allBodyRows = Array.from(tbody.querySelectorAll('tr'));
 
   for (let chunkIdx = 0; chunkIdx < chunkCount; chunkIdx++) {
-    const { start: cStart, end: cEnd, label: chunkMonthLabel } = chunkRanges[chunkIdx];
+    const {
+      start: cStart,
+      end: cEnd,
+      label: chunkMonthLabel,
+      firstDateKey: chunkFirstDateKey,
+      lastDateKey: chunkLastDateKey,
+    } = chunkRanges[chunkIdx];
     const curCols = Math.max(0, cEnd - cStart + 1);
     const includeLeftFixed = true;
     const includeSummary = hasSummary;
@@ -301,8 +364,16 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
             sanitizePrintCellStyle(idTd, true);
             idTd.classList.add('id-data-td');
             if (i === 0) idTd.classList.add('id-col-sira');
-            else if (i === 1) idTd.classList.add('id-col-kuyruk');
-            else if (idColCount === 4 && i === 2) idTd.classList.add('id-col-tip');
+            else if (i === 1) {
+              idTd.classList.add('id-col-kuyruk');
+              const konumAttr = (idTd.getAttribute('data-konum') || '').trim();
+              if (konumAttr) {
+                const locSpan = document.createElement('span');
+                locSpan.className = 'print-loc-tag';
+                locSpan.textContent = ` ( ${konumAttr} )`;
+                idTd.appendChild(locSpan);
+              }
+            } else if (idColCount === 4 && i === 2) idTd.classList.add('id-col-tip');
             else idTd.classList.add('id-col-cagri');
             newRow.appendChild(idTd);
           }
@@ -419,86 +490,9 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           labelBar.style.padding = '0 2px';
           labelBar.style.gap = '2px';
 
-          const displayLabel = continuesFromPrevMonth ? `← ${plannedLabel}` : plannedLabel;
-
-          if (continuesToNextMonth) {
-            if (spanCols >= 6) {
-              labelBar.style.justifyContent = 'space-between';
-
-              const typeBadge = document.createElement('span');
-              typeBadge.textContent = displayLabel;
-              typeBadge.style.backgroundColor = 'rgba(234, 88, 12, 0.88)';
-              typeBadge.style.color = '#ffffff';
-              typeBadge.style.fontWeight = '900';
-              typeBadge.style.fontSize = '6.5px';
-              typeBadge.style.lineHeight = '1.1';
-              typeBadge.style.padding = '1px 3px';
-              typeBadge.style.borderRadius = '2px';
-              typeBadge.style.textTransform = 'uppercase';
-              typeBadge.style.overflow = 'hidden';
-              typeBadge.style.textOverflow = 'ellipsis';
-              typeBadge.style.whiteSpace = 'nowrap';
-              typeBadge.style.border = '1px solid rgba(154, 52, 18, 0.6)';
-
-              const contBadge = document.createElement('span');
-              contBadge.textContent = 'DEVAM EDİYOR →';
-              contBadge.style.backgroundColor = '#c2410c';
-              contBadge.style.color = '#ffffff';
-              contBadge.style.fontWeight = '900';
-              contBadge.style.fontSize = '6.5px';
-              contBadge.style.lineHeight = '1.1';
-              contBadge.style.padding = '1px 3px';
-              contBadge.style.borderRadius = '2px';
-              contBadge.style.textTransform = 'uppercase';
-              contBadge.style.whiteSpace = 'nowrap';
-              contBadge.style.flexShrink = '0';
-              contBadge.style.marginLeft = 'auto';
-
-              labelBar.appendChild(typeBadge);
-              labelBar.appendChild(contBadge);
-            } else if (spanCols >= 3) {
-              labelBar.style.justifyContent = 'flex-end';
-
-              const contBadge = document.createElement('span');
-              contBadge.textContent = 'DEVAM EDİYOR →';
-              contBadge.style.backgroundColor = '#c2410c';
-              contBadge.style.color = '#ffffff';
-              contBadge.style.fontWeight = '900';
-              contBadge.style.fontSize = '5.5px';
-              contBadge.style.lineHeight = '1.1';
-              contBadge.style.padding = '1px 2px';
-              contBadge.style.borderRadius = '2px';
-              contBadge.style.textTransform = 'uppercase';
-              contBadge.style.whiteSpace = 'nowrap';
-              contBadge.style.maxWidth = '100%';
-              contBadge.style.marginLeft = 'auto';
-
-              labelBar.appendChild(contBadge);
-            } else {
-              labelBar.style.justifyContent = 'flex-end';
-
-              const contBadge = document.createElement('span');
-              contBadge.textContent = spanCols >= 2 ? 'DEVAM EDİYOR' : 'DEVAM →';
-              contBadge.style.backgroundColor = '#c2410c';
-              contBadge.style.color = '#ffffff';
-              contBadge.style.fontWeight = '900';
-              contBadge.style.fontSize = '5px';
-              contBadge.style.lineHeight = '1';
-              contBadge.style.padding = '1px 2px';
-              contBadge.style.borderRadius = '2px';
-              contBadge.style.textTransform = 'uppercase';
-              contBadge.style.textAlign = 'right';
-              contBadge.style.whiteSpace = 'normal';
-              contBadge.style.maxWidth = '100%';
-              contBadge.style.overflow = 'hidden';
-
-              labelBar.appendChild(contBadge);
-            }
-          } else {
-            labelBar.style.justifyContent = 'center';
-
+          const createTypeBadge = () => {
             const typeBadge = document.createElement('span');
-            typeBadge.textContent = displayLabel;
+            typeBadge.textContent = plannedLabel;
             typeBadge.style.backgroundColor = 'rgba(234, 88, 12, 0.88)';
             typeBadge.style.color = '#ffffff';
             typeBadge.style.fontWeight = '900';
@@ -512,8 +506,41 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
             typeBadge.style.whiteSpace = 'nowrap';
             typeBadge.style.maxWidth = '100%';
             typeBadge.style.border = '1px solid rgba(154, 52, 18, 0.6)';
+            return typeBadge;
+          };
 
-            labelBar.appendChild(typeBadge);
+          if (continuesFromPrevMonth && continuesToNextMonth) {
+            labelBar.style.justifyContent = 'space-between';
+            labelBar.appendChild(createHorizontalArrowSvg(spanCols < 4));
+            if (spanCols >= 4) {
+              labelBar.appendChild(createTypeBadge());
+            }
+            labelBar.appendChild(createHorizontalArrowSvg(spanCols < 4));
+          } else if (continuesToNextMonth) {
+            if (spanCols >= 4) {
+              labelBar.style.justifyContent = 'space-between';
+              labelBar.appendChild(createTypeBadge());
+              const rightArrow = createHorizontalArrowSvg(false);
+              rightArrow.style.marginLeft = 'auto';
+              labelBar.appendChild(rightArrow);
+            } else {
+              labelBar.style.justifyContent = 'flex-end';
+              const rightArrow = createHorizontalArrowSvg(spanCols < 2);
+              rightArrow.style.marginLeft = 'auto';
+              labelBar.appendChild(rightArrow);
+            }
+          } else if (continuesFromPrevMonth) {
+            if (spanCols >= 4) {
+              labelBar.style.justifyContent = 'flex-start';
+              labelBar.appendChild(createHorizontalArrowSvg(false));
+              labelBar.appendChild(createTypeBadge());
+            } else {
+              labelBar.style.justifyContent = 'flex-start';
+              labelBar.appendChild(createHorizontalArrowSvg(spanCols < 2));
+            }
+          } else {
+            labelBar.style.justifyContent = 'center';
+            labelBar.appendChild(createTypeBadge());
           }
 
           firstOverlay.appendChild(labelBar);
@@ -580,19 +607,52 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     chunkTable.appendChild(chunkThead);
     chunkTable.appendChild(chunkTbody);
 
-    const dateRangeNote = chunkMonthLabel
-      ? ` • ${chunkMonthLabel}${chunkCount > 1 ? ` (${chunkIdx + 1}/${chunkCount})` : ''}`
-      : chunkCount > 1
-        ? ` (Bölüm ${chunkIdx + 1} / ${chunkCount})`
-        : '';
+    const chunkTitleText = chunkMonthLabel
+      ? `${chunkMonthLabel} PLANLI BAKIM ÇİZELGESİ`
+      : `${titleText}${chunkCount > 1 ? ` (Bölüm ${chunkIdx + 1} / ${chunkCount})` : ''}`;
+
+    // O ay içerisinde başlayan / biten / devam eden planlı bakım notlarını ayın en altına ekle
+    let monthPlannedNotesHtml = '';
+    if (plannedNoteSourceRows.length > 0 && chunkFirstDateKey && chunkLastDateKey) {
+      const matchingRows = plannedNoteSourceRows.filter((row) => {
+        const pStart = row.getAttribute('data-planned-start') || '';
+        const pEnd = row.getAttribute('data-planned-end') || '';
+        const aStart = row.getAttribute('data-actual-start') || '';
+        const aEnd = row.getAttribute('data-actual-end') || '';
+        const overlapsPlanned = Boolean(pStart && pEnd && pStart <= chunkLastDateKey && pEnd >= chunkFirstDateKey);
+        const overlapsActual = Boolean(aStart && aEnd && aStart <= chunkLastDateKey && aEnd >= chunkFirstDateKey);
+        return overlapsPlanned || overlapsActual;
+      });
+
+      if (matchingRows.length > 0) {
+        const notesTable = document.createElement('table');
+        notesTable.className = 'chunk-planned-notes-table';
+        if (plannedNoteThead) {
+          notesTable.appendChild(plannedNoteThead.cloneNode(true));
+        }
+        const notesTbody = document.createElement('tbody');
+        matchingRows.forEach((r) => {
+          notesTbody.appendChild(r.cloneNode(true));
+        });
+        notesTable.appendChild(notesTbody);
+
+        monthPlannedNotesHtml = `
+          <div class="chunk-planned-notes">
+            <div class="chunk-planned-notes-title">PLANLI BAKIM NOTLARI${chunkMonthLabel ? ` (${chunkMonthLabel})` : ''}</div>
+            ${notesTable.outerHTML}
+          </div>
+        `;
+      }
+    }
 
     chunksHtml.push(`
       <div class="print-chunk ${chunkIdx < chunkCount - 1 ? 'page-break' : ''}">
         <div class="chunk-header">
           <div class="chunk-org">T.C. TARIM VE ORMAN BAKANLIĞI • ORMAN GENEL MÜDÜRLÜĞÜ • HAVACILIK DAİRESİ BAŞKANLIĞI</div>
-          <div class="chunk-title">${titleText}${dateRangeNote}</div>
+          <div class="chunk-title">${chunkTitleText}</div>
         </div>
         ${chunkTable.outerHTML}
+        ${monthPlannedNotesHtml}
       </div>
     `);
   }
@@ -600,6 +660,8 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
   let notesHtml = '';
   if (notesEl) {
     const notesClone = notesEl.cloneNode(true) as HTMLElement;
+    // Her ayın altında kendi PLANLI BAKIM NOTLARI gösterildiği için sondaki genel tabloyu tekrarlama
+    notesClone.querySelector('#planned-deviation-notes')?.remove();
     notesHtml = `
       <div class="print-notes-block">
         ${notesClone.outerHTML}
@@ -607,12 +669,17 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
     `;
   }
 
+  const docTitleText =
+    chunkCount === 1 && chunkRanges[0]?.label
+      ? `${chunkRanges[0].label} PLANLI BAKIM ÇİZELGESİ`
+      : titleText;
+
   const fullHtml = `
     <!DOCTYPE html>
     <html lang="tr">
     <head>
       <meta charset="utf-8" />
-      <title>${titleText}</title>
+      <title>${docTitleText}</title>
       <style>
         @page {
           size: A4 landscape;
@@ -697,7 +764,6 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         }
         /* Sol 4 kimlik sütunu */
         table.activity-print-table .id-col-sira,
-        table.activity-print-table .id-col-kuyruk,
         table.activity-print-table .id-col-tip,
         table.activity-print-table .id-col-cagri {
           white-space: nowrap;
@@ -705,13 +771,31 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
           text-overflow: ellipsis;
           padding: 1px 2px !important;
         }
+        table.activity-print-table .id-col-kuyruk {
+          padding: 1px 2px !important;
+        }
+        table.activity-print-table th.id-col-kuyruk {
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        table.activity-print-table td.id-col-kuyruk {
+          white-space: normal !important;
+          word-break: break-word;
+          line-height: 1.05;
+          font-size: 6.8px !important;
+        }
+        .print-loc-tag {
+          font-size: 6px;
+          font-weight: 800;
+          color: #065f46;
+        }
         table.activity-print-table th.id-col-sira,
         table.activity-print-table td.id-col-sira {
           font-size: 7px !important;
           line-height: 1.05;
         }
-        table.activity-print-table th.id-col-kuyruk,
-        table.activity-print-table td.id-col-kuyruk {
+        table.activity-print-table th.id-col-kuyruk {
           font-size: 7.5px !important;
         }
         table.activity-print-table th.id-col-tip,
@@ -843,11 +927,69 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .font-black { font-weight: 900; }
         .font-bold { font-weight: 700; }
         .uppercase { text-transform: uppercase; }
-        table.activity-print-table svg {
+        table.activity-print-table svg:not(.planned-cont-arrow) {
           width: 8px;
           height: 8px;
           flex-shrink: 0;
         }
+        .planned-cont-arrow {
+          flex-shrink: 0;
+          display: block;
+        }
+        /* Ay Altı Planlı Bakım Notları */
+        .chunk-planned-notes {
+          margin-top: 4px;
+          width: 100%;
+          border: 1px solid #fdba74;
+          border-radius: 4px;
+          padding: 3px 5px;
+          background: #fff7ed;
+        }
+        .chunk-planned-notes-title {
+          font-size: 7.5px;
+          font-weight: 900;
+          color: #7c2d12;
+          text-transform: uppercase;
+          letter-spacing: 0.3px;
+          border-left: 3px solid #ea580c;
+          padding-left: 5px;
+          margin-bottom: 2px;
+        }
+        table.chunk-planned-notes-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 6.8px;
+          background: #ffffff;
+        }
+        table.chunk-planned-notes-table th,
+        table.chunk-planned-notes-table td {
+          border: 1px solid #cbd5e1;
+          padding: 1.5px 4px;
+          text-align: left;
+          vertical-align: middle;
+        }
+        table.chunk-planned-notes-table th {
+          background-color: #ffedd5 !important;
+          color: #7c2d12 !important;
+          font-weight: 900;
+          text-transform: uppercase;
+        }
+        table.chunk-planned-notes-table tr {
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        table.chunk-planned-notes-table tr.border-t-orange-400 td {
+          border-top: 2px solid #fb923c !important;
+        }
+        table.chunk-planned-notes-table .text-slate-900 { color: #0f172a !important; }
+        table.chunk-planned-notes-table .text-slate-700 { color: #334155 !important; }
+        table.chunk-planned-notes-table .text-slate-600 { color: #475569 !important; }
+        table.chunk-planned-notes-table .text-slate-500 { color: #64748b !important; }
+        table.chunk-planned-notes-table .text-orange-900 { color: #7c2d12 !important; }
+        table.chunk-planned-notes-table .text-emerald-700 { color: #047857 !important; }
+        table.chunk-planned-notes-table .text-red-700 { color: #b91c1c !important; }
+        table.chunk-planned-notes-table .bg-emerald-50\\/70 { background-color: #ecfdf5 !important; }
+        table.chunk-planned-notes-table .bg-red-50\\/70 { background-color: #fef2f2 !important; }
         /* Alt Notlar, Lejant ve Planlı Bakım Tablosu */
         .print-notes-block {
           margin-top: 8px;
