@@ -14,7 +14,7 @@ setGlobalDispatcher(new Agent({
   pipelining: 0
 }));
 
-const LOG_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbymmFuas7Bfc5pMa4GkQGmPvS-9H1NNTK0Z0rrr-pMNSOLaz9fjPgBEL9LmmMYTNDYKMw/exec';
+const LOG_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxOb6NpAHss8wBnsi-5Oe3iJ6a-zgCnxjovYUUvkSVKKm0rX9IuSdh34EJkuGkPLjzH-w/exec';
 const MAIL_LOG_SHEET_ID = '1Fw-l_O3vW45_TZs9GPQ19dt_NF0LagyWez4mVBvu6Bg';
 const DATA_DIR = path.join(process.cwd(), '.data');
 const INBOX_STORE_PATH = path.join(DATA_DIR, 'inbox-logs.json');
@@ -77,7 +77,15 @@ function getInboxSignature(item: any): string {
   const col = String(item?.kolon || '').trim().toUpperCase();
   const msg = String(item?.mesaj || '').trim();
   const t = String(item?.tarih || '').trim();
-  if (id && !id.startsWith('legacy_')) return `id:${id}`;
+  if (id && !id.startsWith('legacy_') && !id.startsWith('sheet_')) return `id:${id}`;
+  return `${t}|${k}|${col}|${msg}`;
+}
+
+function getInboxContentSignature(item: any): string {
+  const k = String(item?.kuyrukNo || '').trim().toUpperCase();
+  const col = String(item?.kolon || '').trim().toUpperCase();
+  const msg = String(item?.mesaj || '').trim();
+  const t = String(item?.tarih || '').trim();
   return `${t}|${k}|${col}|${msg}`;
 }
 
@@ -158,7 +166,11 @@ async function startServer() {
       });
 
       const merged = Array.from(mergedMap.values()).slice(0, 500);
-      if (merged.length > localItems.length) {
+      const hasReadChange = merged.some((m, idx) => {
+        const l = localItems[idx];
+        return !l || Boolean(l.isRead) !== Boolean(m.isRead) || getInboxSignature(l) !== getInboxSignature(m);
+      });
+      if (merged.length !== localItems.length || hasReadChange) {
         await writeJsonFile(INBOX_STORE_PATH, merged);
       }
 
@@ -224,18 +236,26 @@ async function startServer() {
   app.post('/api/inbox/read', async (req, res) => {
     try {
       const ids: string[] | undefined = Array.isArray(req.body?.ids) && req.body.ids.length > 0
-        ? req.body.ids.map((id: unknown) => String(id).trim()).filter(Boolean)
+        ? req.body.ids.slice(0, 1000).map((id: unknown) => String(id).trim()).filter(Boolean)
         : undefined;
+      const signatures: string[] | undefined = Array.isArray(req.body?.signatures) && req.body.signatures.length > 0
+        ? req.body.signatures.slice(0, 1000).map((sig: unknown) => String(sig).trim()).filter(Boolean)
+        : undefined;
+      const markAll = Boolean(req.body?.markAll) || (!ids && !signatures);
       const idSet = ids ? new Set(ids) : null;
+      const sigSet = signatures ? new Set(signatures) : null;
       const readAt = new Date().toISOString();
 
       const localItems = await readJsonFile<any[]>(INBOX_STORE_PATH, []);
       let updatedCount = 0;
       const updatedLocal = localItems.map(item => {
-        const matches = !idSet || idSet.has(String(item?.id || '').trim());
-        if (matches && !item?.isRead) {
+        const itemId = String(item?.id || '').trim();
+        const itemSig = getInboxContentSignature(item);
+        const matches = markAll || Boolean(idSet && idSet.has(itemId)) || Boolean(sigSet && sigSet.has(itemSig));
+        const alreadyOkundu = Boolean(item?.isRead) && String(item?.durum || '').toUpperCase() === 'OKUNDU';
+        if (matches && !alreadyOkundu) {
           updatedCount++;
-          return { ...item, isRead: true, durum: 'OKUNDU', readAt };
+          return { ...item, isRead: true, durum: 'OKUNDU', readAt: item?.readAt || readAt };
         }
         return item;
       });
@@ -245,7 +265,9 @@ async function startServer() {
         action: 'markInboxNotificationsRead',
         sheetId: MAIL_LOG_SHEET_ID,
         sheetName: 'Gelen Kutusu',
-        ids: ids || []
+        markAll,
+        ids: ids || [],
+        signatures: signatures || []
       });
 
       res.json({

@@ -168,6 +168,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
   const [at802Step, setAt802Step] = useState<1 | 2 | 3>(1);
   const [dailyDataSavedForAt802, setDailyDataSavedForAt802] = useState(false);
   const [showBakimTakipModal, setShowBakimTakipModal] = useState(false);
+  const [showBakimTakipCompleteModal, setShowBakimTakipCompleteModal] = useState(false);
   const [bakimTakipLoading, setBakimTakipLoading] = useState(false);
   const [bakimTakipSaving, setBakimTakipSaving] = useState(false);
   const [bakimTakipData, setBakimTakipData] = useState<AT802BakimTakipData | null>(null);
@@ -484,14 +485,11 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       if (result.success) {
         setBakimTakipMsg({
           type: 'success',
-          text: result.message || 'Yeni bakım verileri başarıyla kaydedildi ve sola sütun eklendi! Ana sayfaya yönlendiriliyorsunuz...'
+          text: result.message || 'Yeni bakım verileri başarıyla kaydedildi ve sola sütun eklendi!'
         });
         setDailyDataSavedForAt802(false);
-        // 2-KAYDET VE SOLA SUTUN EKLE BUTON ADI "YENİ BAKIMI EKLE" OLACAK SONRA OTOMATİK OLARAK ANASAYFAYA AT-802 FİLTRELENMİŞ ŞEKİLDE ATACAK.
-        setTimeout(() => {
-          if (onTriggerSync) onTriggerSync();
-          onSuccess('AT-802');
-        }, 1200);
+        setBakimTakipSaving(false);
+        setShowBakimTakipCompleteModal(true);
       } else {
         setBakimTakipMsg({
           type: 'error',
@@ -506,6 +504,26 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       });
       setBakimTakipSaving(false);
     }
+  };
+
+  const resetAT802ForNextAircraft = () => {
+    setSelectedKuyruk('');
+    setSelectedAircraft(null);
+    setAt802Step(1);
+    setDailyDataSavedForAt802(false);
+    setMessage(null);
+    setAt802Data({
+      acTT: '',
+      landings: '',
+      starts: '',
+      flights: '',
+      frdsTest: '',
+      motorCalisma: ''
+    });
+    setBakimTakipData(null);
+    setBakimTakipInputs({});
+    setBakimTakipMsg(null);
+    initializationRef.current = '';
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -2128,23 +2146,65 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                 type="button"
                 onClick={() => {
                   setShowBakimTakipModal(false);
-                  setSelectedKuyruk('');
-                  setSelectedAircraft(null);
-                  setAt802Step(1);
-                  setAt802Data({
-                    acTT: '',
-                    landings: '',
-                    starts: '',
-                    flights: '',
-                    frdsTest: '',
-                    motorCalisma: ''
-                  });
-                  setBakimTakipData(null);
-                  setBakimTakipInputs({});
+                  resetAT802ForNextAircraft();
                 }}
                 className="bg-sky-600 hover:bg-sky-500 text-white font-black py-4 px-6 rounded-2xl uppercase tracking-wider shadow-xl shadow-sky-950 transition-all flex items-center justify-center text-xs"
               >
                 DİĞER HAVA ARACI GÜNCELLE
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AT-802 ADIM 3 YENİ BAKIM KAYDI SONRASI SEÇİM PENCERESİ */}
+      {showBakimTakipCompleteModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-gradient-to-b from-gray-900 to-black border-2 border-emerald-500/60 rounded-3xl max-w-lg w-full p-8 shadow-[0_0_60px_rgba(16,185,129,0.3)] text-center space-y-6 animate-in zoom-in-95 duration-200">
+            <div className="w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-500/40 mx-auto flex items-center justify-center text-emerald-400 shadow-xl">
+              <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <div className="space-y-2">
+              <span className="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 font-black text-xs tracking-wider uppercase border border-emerald-500/30">
+                YENİ BAKIM EKLENDİ
+              </span>
+              <h3 className="text-2xl font-black text-white uppercase tracking-tight mt-2">
+                {selectedAircraft?.kuyrukNo} BAKIM VERİLERİ KAYDEDİLDİ
+              </h3>
+              <p className="text-gray-300 text-xs font-semibold leading-relaxed">
+                Yeni bakım verileri ve sol sütun kaydı başarıyla Excel tablosuna yazıldı.
+              </p>
+            </div>
+            <div className="bg-emerald-950/60 border border-emerald-500/40 rounded-2xl p-5 text-emerald-300 text-base font-black shadow-inner">
+              Başka bir AT-802 hava aracı güncellemek mi istersiniz, yoksa ana sayfaya mı dönülsün?
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBakimTakipCompleteModal(false);
+                  if (onTriggerSync) onTriggerSync('AT-802');
+                  resetAT802ForNextAircraft();
+                }}
+                className="bg-sky-600 hover:bg-sky-500 text-white font-black py-4 px-6 rounded-2xl uppercase tracking-wider shadow-xl shadow-sky-950 transition-all flex items-center justify-center text-xs"
+              >
+                BAŞKA HAVA ARACI GÜNCELLE (AT-802)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBakimTakipCompleteModal(false);
+                  if (onTriggerSync) onTriggerSync();
+                  onSuccess('AT-802');
+                }}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-black py-4 px-6 rounded-2xl uppercase tracking-wider shadow-xl shadow-emerald-950 transition-all flex items-center justify-center space-x-2 text-xs"
+              >
+                <span>ANA SAYFAYA DÖN</span>
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                </svg>
               </button>
             </div>
           </div>

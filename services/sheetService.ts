@@ -482,7 +482,7 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
         ? proxyFetch(cleanUrl, {
             sheetId: config.sheetId,
             sheetName: config.sheetName || 'GÜNLÜK DURUM',
-            range: 'A1:AO20',
+            range: 'A1:AZ30',
             action: 'getRawData'
           }).catch(() => null)
         : Promise.resolve(null);

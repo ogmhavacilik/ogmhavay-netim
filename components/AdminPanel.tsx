@@ -388,17 +388,18 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleManualSend = async (id: string) => {
-    const recipient = recipients.find(r => r.id === id);
-    if (!recipient) return;
-
-    setSendingId(id);
-    const success = await sendManualEmail(id);
+  const handleManualSend = async (recipient: MailRecipient, rowKey: string) => {
+    setSendingId(rowKey);
+    const res = await sendManualEmail(recipient.id, undefined, {
+      email: recipient.email,
+      name: recipient.name,
+      attachments: recipient.attachments
+    });
     setSendingId(null);
-    if (success) {
-      alert('Raporlar başarıyla gönderildi.');
+    if (res.success) {
+      alert(res.message || 'Raporlar başarıyla gönderildi.');
     } else {
-      alert('E-posta gönderilirken hata oluştu.');
+      alert('E-posta gönderilirken hata oluştu: ' + (res.message || 'Bilinmeyen hata'));
     }
   };
 
@@ -434,7 +435,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const toggleAttachment = (report: string) => {
-    const currentAtts = newRecipient.attachments.split(',').filter(a => a);
+    const currentAtts = newRecipient.attachments.split(',').map(a => a.trim()).filter(Boolean);
     if (currentAtts.includes(report)) {
       setNewRecipient({ ...newRecipient, attachments: currentAtts.filter(a => a !== report).join(',') });
     } else {
@@ -1368,26 +1369,48 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                   <span className="text-emerald-500 lowercase italic font-normal">en az birini seçiniz</span>
                                </label>
                                <div className="space-y-3">
-                                  {['ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU', 'FAALİYET ÇİZELGESİ', 'HAVA ARACI EXCELİ (ONLİNE)'].map(report => (
-                                    <label key={report} className="flex items-center space-x-3 bg-black/20 px-4 py-3 rounded-xl border border-white/5 cursor-pointer hover:bg-white/5 transition-all">
-                                       <input 
-                                         type="checkbox" 
-                                         className="w-4 h-4 rounded border-green-900 bg-black text-emerald-600 focus:ring-emerald-500"
-                                         checked={newRecipient.attachments.includes(report)}
-                                         onChange={() => toggleAttachment(report)}
-                                       />
-                                       <span className="text-white text-[10px] font-black uppercase tracking-widest">{report}</span>
-                                    </label>
-                                  ))}
+                                  {['ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU', 'FAALİYET ÇİZELGESİ', 'HAVA ARACI EXCELİ (ONLİNE)'].map(report => {
+                                    const selectedList = newRecipient.attachments.split(',').map(a => a.trim()).filter(Boolean);
+                                    const isChecked = selectedList.includes(report);
+                                    return (
+                                      <label key={report} className="flex items-start space-x-3 bg-black/20 px-4 py-3 rounded-xl border border-white/5 cursor-pointer hover:bg-white/5 transition-all">
+                                         <input 
+                                           type="checkbox" 
+                                           className="w-4 h-4 mt-0.5 rounded border-green-900 bg-black text-emerald-600 focus:ring-emerald-500"
+                                           checked={isChecked}
+                                           onChange={() => toggleAttachment(report)}
+                                         />
+                                         <div>
+                                           <span className="text-white text-[10px] font-black uppercase tracking-widest block">{report}</span>
+                                           {report === 'HAVA ARACI EXCELİ (ONLİNE)' && (
+                                             <span className="text-emerald-400/80 text-[9px] font-bold block mt-0.5">
+                                               Genel Durum Raporu (ENVANTER RAPORU.xlsx) + 5 platform Online Excel dosyası birlikte eklenir
+                                             </span>
+                                           )}
+                                         </div>
+                                      </label>
+                                    );
+                                  })}
                                </div>
                             </div>
-                            <button 
-                               type="button" 
-                               onClick={handleAddRecipient}
-                               className="w-full py-5 rounded-2xl bg-emerald-600 text-white font-black text-[11px] uppercase tracking-widest shadow-xl hover:bg-emerald-500 transition-all"
-                            >
-                               ALICIYI KAYDET VE LOGLA
-                            </button>
+                            <div className="flex gap-3">
+                              <button 
+                                 type="button" 
+                                 onClick={handleAddRecipient}
+                                 className="flex-1 py-5 rounded-2xl bg-emerald-600 text-white font-black text-[11px] uppercase tracking-widest shadow-xl hover:bg-emerald-500 transition-all"
+                              >
+                                 {editingRecipientId ? 'ALICIYI GÜNCELLE' : 'ALICIYI KAYDET VE LOGLA'}
+                              </button>
+                              {editingRecipientId && (
+                                <button
+                                  type="button"
+                                  onClick={handleCancelEdit}
+                                  className="px-6 py-5 rounded-2xl bg-white/10 text-gray-300 font-black text-[11px] uppercase tracking-widest hover:bg-white/20 transition-all"
+                                >
+                                  İPTAL
+                                </button>
+                              )}
+                            </div>
                          </form>
                       </div>
 
@@ -1416,23 +1439,39 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
                                        </td>
                                        <td className="py-4">
                                           <div className="flex flex-wrap gap-1">
-                                             {r.attachments ? r.attachments.split(',').map((att, idx) => (
-                                               <span key={idx} className="bg-white/5 text-[7px] px-1.5 py-0.5 rounded border border-white/10 opacity-60" title={att}>
-                                                 {att.split(' ').map(w => w[0]).join('')}
-                                               </span>
-                                             )) : <span className="text-red-500 text-[7px] font-bold">YOK</span>}
+                                             {r.attachments ? r.attachments.split(',').map(a => a.trim()).filter(Boolean).map((att, idx) => {
+                                               const upperAtt = att.toLocaleUpperCase('tr-TR');
+                                               const shortLabel = upperAtt.includes('ONLİNE') || upperAtt.includes('ONLINE') || upperAtt.includes('EXCEL')
+                                                 ? 'ONLİNE EXCEL (+DURUM)'
+                                                 : upperAtt.includes('ENVANTER')
+                                                   ? 'DURUM RAPORU'
+                                                   : upperAtt.includes('FAALİYET') || upperAtt.includes('FAALIYET')
+                                                     ? 'FAALİYET'
+                                                     : att;
+                                               return (
+                                                 <span key={idx} className="bg-emerald-500/10 text-emerald-300 text-[8px] font-black px-2 py-0.5 rounded border border-emerald-500/20" title={att}>
+                                                   {shortLabel}
+                                                 </span>
+                                               );
+                                             }) : <span className="text-red-500 text-[8px] font-bold">YOK</span>}
                                           </div>
                                        </td>
-                                       <td className="py-4 flex space-x-3">
+                                       <td className="py-4 flex space-x-3 items-center">
                                           <button 
-                                            onClick={() => handleManualSend(r.id)}
-                                            disabled={sendingId === r.id}
+                                            onClick={() => handleManualSend(r, `${r.id}_${idx}`)}
+                                            disabled={sendingId === `${r.id}_${idx}`}
                                             className="text-emerald-500 hover:text-emerald-400 font-black text-[9px] uppercase tracking-widest disabled:opacity-50 flex items-center"
                                           >
-                                            {sendingId === r.id && (
+                                            {sendingId === `${r.id}_${idx}` && (
                                               <div className="w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mr-2"></div>
                                             )}
-                                            {sendingId === r.id ? 'Exceller hazırlanıyor...' : 'GÖNDER'}
+                                            {sendingId === `${r.id}_${idx}` ? 'Exceller hazırlanıyor...' : 'GÖNDER'}
+                                          </button>
+                                          <button 
+                                            onClick={() => handleEditRecipient(r)}
+                                            className="text-amber-400 hover:text-amber-300 font-black text-[9px] uppercase tracking-widest"
+                                          >
+                                            DÜZENLE
                                           </button>
                                           <button 
                                             onClick={() => handleDeleteRecipient(r.id)}

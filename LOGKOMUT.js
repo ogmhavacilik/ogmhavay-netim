@@ -238,7 +238,7 @@ function doPost(e) {
         if (!sheet) return jsonError("GÜNLÜK DURUM sayfası bulunamadı.");
         
         var gid = sheet.getSheetId();
-        var url = "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/export?format=pdf&gid=" + gid + "&range=A1:AL18&portrait=false&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&gridlines=false";
+        var url = "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/export?format=pdf&gid=" + gid + "&range=A1:AM18&portrait=false&scale=4&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25&gridlines=false";
         
         var token = ScriptApp.getOAuthToken();
         var response = UrlFetchApp.fetch(url, {
@@ -694,46 +694,69 @@ function doPost(e) {
 
     if (action === "sendManualEmail") {
       var recipientId = String(params.id || "").trim();
+      var reqEmail = String(params.email || "").trim().toLowerCase();
+      var reqName = String(params.name || "").trim().toLowerCase();
+      var reqAtt = String(params.attachments || "").trim().toLowerCase();
       var customAttachments = params.customAttachments || [];
       var mailSheet = findSheet(ss, "mail log");
       if (!mailSheet) return jsonError("Alıcı listesi bulunamadı.");
 
-      var data = mailSheet.getDataRange().getValues();
+      var data = mailSheet.getDataRange().getDisplayValues();
       var headers = data[0].map(function (h) {
-        return String(h).trim();
+        return String(h || "").trim();
       });
+      var emailIdx = headers.indexOf("PERSONEL MAİL ADRESİ");
+      var nameIdx = headers.indexOf("PERSONEL ADI");
+      var attIdx = headers.indexOf("GÖNDERİLECEK MAİLİN EKİ");
       var recipient = null;
+      var bestScore = -1;
       for (var i = 1; i < data.length; i++) {
-        if (String(data[i][0]).trim() === recipientId) {
-          recipient = {};
-          for (var j = 0; j < headers.length; j++) {
-            recipient[headers[j]] = data[i][j];
+        if (String(data[i][0] || "").trim() === recipientId) {
+          var score = 1;
+          if (reqName && nameIdx !== -1 && String(data[i][nameIdx] || "").trim().toLowerCase() === reqName) score += 4;
+          if (reqEmail && emailIdx !== -1 && String(data[i][emailIdx] || "").trim().toLowerCase() === reqEmail) score += 2;
+          if (reqAtt && attIdx !== -1 && String(data[i][attIdx] || "").trim().toLowerCase() === reqAtt) score += 2;
+          if (score > bestScore) {
+            bestScore = score;
+            recipient = {};
+            for (var j = 0; j < headers.length; j++) {
+              recipient[headers[j]] = data[i][j];
+            }
           }
-          break;
         }
       }
 
       if (!recipient)
         return jsonError("Alıcı bulunamadı. Aranan ID: " + recipientId);
 
-      sendReportEmail(recipient, customAttachments);
-      return jsonSuccess("E-posta gönderildi.");
+      var sendRes = sendReportEmail(recipient, customAttachments, ss);
+      if (!sendRes || !sendRes.sent) {
+        return jsonError((sendRes && sendRes.error) || "E-posta eki oluşturulamadı veya gönderilemedi.");
+      }
+      return jsonSuccess({
+        message: "E-posta gönderildi (" + sendRes.attachmentCount + " ek).",
+        attachmentCount: sendRes.attachmentCount,
+        attachments: sendRes.attachmentNames
+      });
     }
 
     if (action === "testMail") {
       var email = params.email;
       if (!email) return jsonError("E-posta adresi belirtilmedi.");
 
-      // Test mailini ekli olarak gönder
+      // Test mailini tüm eklerle gönder
       var testRecipient = {
         "PERSONEL ADI": "Test Kullanıcısı",
         "PERSONEL MAİL ADRESİ": email,
-        "GÖNDERİLECEK MAİLİN EKİ": "ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU,FAALİYET ÇİZELGESİ",
+        "GÖNDERİLECEK MAİLİN EKİ": "ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU,FAALİYET ÇİZELGESİ,HAVA ARACI EXCELİ (ONLİNE)",
       };
 
       try {
-        sendReportEmail(testRecipient);
-        return jsonSuccess("Test e-postası (ekli) gönderildi.");
+        var testRes = sendReportEmail(testRecipient, [], ss);
+        if (!testRes || !testRes.sent) {
+          return jsonError((testRes && testRes.error) || "Test e-postası ekleri oluşturulamadı.");
+        }
+        return jsonSuccess("Test e-postası gönderildi (" + testRes.attachmentCount + " ek).");
       } catch (e) {
         return jsonError("Test maili hatası: " + e.toString());
       }
@@ -744,7 +767,7 @@ function doPost(e) {
       var sheetName = params.sheetName;
       var sheet = sheetName ? ss.getSheetByName(sheetName) : ss.getSheets()[0];
       if (!sheet) return jsonError("Sayfa bulunamadı.");
-      var range = params.range || "A1:AL200";
+      var range = params.range || "A1:AO200";
       var values = sheet.getRange(range).getDisplayValues();
       return ContentService.createTextOutput(
         JSON.stringify(values),
@@ -1980,7 +2003,7 @@ function doPost(e) {
         }
       }
 
-      var existingValues = inboxSheet.getDataRange().getValues();
+      var existingValues = inboxSheet.getDataRange().getDisplayValues();
       var existingKeys = {};
       for (var ei = 1; ei < existingValues.length; ei++) {
         var eid = String(existingValues[ei][0] || "").trim();
@@ -2089,10 +2112,18 @@ function doPost(e) {
       if (lastRow <= 1) return jsonSuccess({ updatedCount: 0 });
 
       var targetIds = Array.isArray(params.ids) && params.ids.length > 0 ? params.ids : null;
+      var targetSigs = Array.isArray(params.signatures) && params.signatures.length > 0 ? params.signatures : null;
+      var markAll = Boolean(params.markAll) || (!targetIds && !targetSigs);
       var idLookup = {};
       if (targetIds) {
         for (var ti = 0; ti < targetIds.length; ti++) {
           idLookup[String(targetIds[ti] || "").trim()] = true;
+        }
+      }
+      var sigLookup = {};
+      if (targetSigs) {
+        for (var si = 0; si < targetSigs.length; si++) {
+          sigLookup[String(targetSigs[si] || "").trim()] = true;
         }
       }
 
@@ -2100,11 +2131,15 @@ function doPost(e) {
       var updatedCount = 0;
       for (var rIdx = 0; rIdx < rangeValues.length; rIdx++) {
         var rowId = String(rangeValues[rIdx][0] || "").trim();
+        var sheetRowId = "sheet_" + (rIdx + 1);
+        var rowDate = String(rangeValues[rIdx][1] || "").trim();
+        var rowTail = String(rangeValues[rIdx][3] || "").trim().toUpperCase();
+        var rowCol = String(rangeValues[rIdx][4] || "").trim().toUpperCase();
         var rowMsg = String(rangeValues[rIdx][7] || "").trim();
-        var rowTail = String(rangeValues[rIdx][3] || "").trim();
+        var rowSig = rowDate + "|" + rowTail + "|" + rowCol + "|" + rowMsg;
         if (!rowMsg && !rowTail) continue;
         var currentDurum = String(rangeValues[rIdx][8] || "").trim().toUpperCase();
-        var matchesTarget = !targetIds || idLookup[rowId];
+        var matchesTarget = markAll || idLookup[rowId] || idLookup[sheetRowId] || sigLookup[rowSig];
         if (matchesTarget && currentDurum !== "OKUNDU") {
           var cell = inboxSheet.getRange(rIdx + 2, 9);
           cell.setValue("OKUNDU");
@@ -2392,6 +2427,117 @@ function findSheet(ss, name) {
   return null;
 }
 
+function normalizeMailReportStr_(str) {
+  return String(str || "")
+    .trim()
+    .replace(/İ/g, "I")
+    .replace(/ı/g, "I")
+    .replace(/i/g, "I")
+    .replace(/Ğ/g, "G")
+    .replace(/ğ/g, "G")
+    .replace(/Ü/g, "U")
+    .replace(/ü/g, "U")
+    .replace(/Ş/g, "S")
+    .replace(/ş/g, "S")
+    .replace(/Ö/g, "O")
+    .replace(/ö/g, "O")
+    .replace(/Ç/g, "C")
+    .replace(/ç/g, "C")
+    .toUpperCase();
+}
+
+function isValidXlsxBlob_(blob, response) {
+  try {
+    if (!blob) return false;
+    var bytes = blob.getBytes();
+    if (!bytes || bytes.length < 100) return false;
+    // XLSX files are ZIP archives starting with 'PK' (0x50, 0x4B)
+    if (bytes[0] !== 80 || bytes[1] !== 75) return false;
+    if (response && response.getHeaders) {
+      var headers = response.getHeaders();
+      var ct = String(headers["Content-Type"] || headers["content-type"] || "").toLowerCase();
+      if (ct.indexOf("text/html") !== -1) return false;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function exportSpreadsheetAsXlsxBlob_(fileId, filename) {
+  var token = ScriptApp.getOAuthToken();
+  var urls = [
+    "https://docs.google.com/spreadsheets/d/" + fileId + "/export?format=xlsx",
+    "https://www.googleapis.com/drive/v3/files/" + fileId + "/export?mimeType=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  ];
+
+  for (var u = 0; u < urls.length; u++) {
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      try {
+        var response = UrlFetchApp.fetch(urls[u], {
+          headers: { Authorization: "Bearer " + token },
+          muteHttpExceptions: true
+        });
+        var code = response.getResponseCode();
+        if (code === 200) {
+          var blob = response.getBlob();
+          if (isValidXlsxBlob_(blob, response)) {
+            return blob.setName(filename);
+          }
+          console.error("Invalid XLSX payload from URL " + urls[u] + " for " + filename);
+        } else {
+          console.error("Export attempt " + attempt + " failed (" + code + ") for " + filename + " via " + urls[u]);
+        }
+      } catch (err) {
+        console.error("Export fetch exception attempt " + attempt + " for " + filename + ": " + err.toString());
+      }
+      if (attempt < 3) Utilities.sleep(600 * attempt);
+    }
+  }
+
+  try {
+    if (typeof Drive !== "undefined" && Drive.Files && Drive.Files.export) {
+      var driveBlob = Drive.Files.export(fileId, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      if (isValidXlsxBlob_(driveBlob, null)) {
+        return driveBlob.setName(filename);
+      }
+    }
+  } catch (driveErr) {
+    console.error("Drive.Files.export fallback failed for " + filename + ": " + driveErr.toString());
+  }
+
+  return null;
+}
+
+function getRecipientFieldValue_(recipient, exactKeys, includeTokens, excludeTokens) {
+  if (!recipient) return "";
+  for (var i = 0; i < exactKeys.length; i++) {
+    if (recipient[exactKeys[i]] !== undefined && recipient[exactKeys[i]] !== null && String(recipient[exactKeys[i]]).trim() !== "") {
+      return String(recipient[exactKeys[i]]).trim();
+    }
+  }
+  for (var key in recipient) {
+    var normKey = normalizeMailReportStr_(key);
+    var excluded = false;
+    if (excludeTokens && excludeTokens.length) {
+      for (var ex = 0; ex < excludeTokens.length; ex++) {
+        if (normKey.indexOf(excludeTokens[ex]) !== -1) {
+          excluded = true;
+          break;
+        }
+      }
+    }
+    if (excluded) continue;
+    for (var inc = 0; inc < includeTokens.length; inc++) {
+      if (normKey.indexOf(includeTokens[inc]) !== -1) {
+        var val = String(recipient[key] || "").trim();
+        if (val !== "") return val;
+      }
+    }
+  }
+  return "";
+}
+
 function sendReportEmail(recipient, customAttachments, ss) {
   var attachments = [];
   if (Array.isArray(customAttachments)) {
@@ -2417,69 +2563,77 @@ function sendReportEmail(recipient, customAttachments, ss) {
   var currentSs = ss || SpreadsheetApp.getActiveSpreadsheet();
   var logSsId = currentSs ? currentSs.getId() : "1Fw-l_O3vW45_TZs9GPQ19dt_NF0LagyWez4mVBvu6Bg";
 
-  // 1. Get reports and email from recipient object
-  var selectedReports = "";
-  for (var key in recipient) {
-    if (key.toUpperCase().includes("EK") || key.toUpperCase().includes("ATTACHMENT") || key.toUpperCase().includes("RAPOR")) {
-      selectedReports = String(recipient[key] || "");
-      break;
-    }
-  }
+  // 1. Get reports and email from recipient object safely
+  var selectedReports = getRecipientFieldValue_(
+    recipient,
+    ["GÖNDERİLECEK MAİLİN EKİ", "GÖNDERİLECEK MAILIN EKI", "EKLENECEK RAPORLAR", "EKLER"],
+    ["MAILIN EKI", "RAPOR", "ATTACHMENT", "EK"],
+    ["SON GONDERIM", "GUN SECENEGI"]
+  );
 
-  var targetEmail = "";
-  for (var key in recipient) {
-    if (key.toUpperCase().includes("MAİL") || key.toUpperCase().includes("EMAIL")) {
-      targetEmail = String(recipient[key] || "");
-      break;
-    }
-  }
+  var targetEmail = getRecipientFieldValue_(
+    recipient,
+    ["PERSONEL MAİL ADRESİ", "PERSONEL MAIL ADRESI", "MAİL", "EMAIL"],
+    ["MAIL ADRES", "EMAIL", "E-POSTA", "MAIL"],
+    ["GONDERME TURU", "MAILIN EKI"]
+  );
 
   if (!targetEmail) {
     console.error("Target email not found in recipient: " + JSON.stringify(recipient));
-    return;
+    return { sent: false, attachmentCount: 0, attachmentNames: [], error: "Alıcı e-posta adresi bulunamadı." };
   }
 
-  var upperReports = selectedReports.toUpperCase();
-  console.log("Sending email to: " + targetEmail + " | Reports: " + upperReports);
+  var normReports = normalizeMailReportStr_(selectedReports);
+  console.log("Sending email to: " + targetEmail + " | Reports: " + normReports);
+
+  var wantsOnline = normReports.indexOf("ONLINE") !== -1 || normReports.indexOf("HAVA ARACI EXCELI") !== -1;
+  var wantsEnvanter = (normReports.indexOf("ENVANTER") !== -1 && (normReports.indexOf("RAPOR") !== -1 || normReports.indexOf("DURUM") !== -1)) || wantsOnline;
+  var wantsFaaliyet = normReports.indexOf("FAALIYET") !== -1 || normReports.indexOf("CIZELGE") !== -1;
 
   // 2. Attachments matching
-  
-  // A) ENVANTER RAPORU
-  if (upperReports.includes("ENVANTER") && (upperReports.includes("RAPOR") || upperReports.includes("DURUM"))) {
+
+  // A) ENVANTER RAPORU (ENVANTER seçiliyse veya HAVA ARACI EXCELİ (ONLİNE) seçiliyse durum raporu dahil eklenir)
+  var hasCustomEnvanter = attachments.some(function(a) {
+    var n = (a && typeof a.getName === "function") ? String(a.getName() || "").toUpperCase() : "";
+    return n.indexOf("ENVANTER RAPORU") !== -1;
+  });
+  if (wantsEnvanter && !hasCustomEnvanter) {
     try {
-      var blob = generateFormattedEnvanterExcel(logSsId);
-      if (blob) attachments.push(blob);
+      var envBlob = generateFormattedEnvanterExcel(logSsId);
+      if (envBlob) attachments.push(envBlob);
     } catch (e) {
       console.error("Error attaching Envanter: " + e.toString());
     }
   }
 
   // B) FAALİYET ÇİZELGESİ
-  if (upperReports.includes("FAALİYET") || upperReports.includes("FAALIYET") || upperReports.includes("ÇİZELGE") || upperReports.includes("CIZELGE")) {
+  if (wantsFaaliyet) {
     try {
-      var blob = generateFormattedFaaliyetExcel(logSsId);
-      if (blob) attachments.push(blob);
+      var faalBlob = generateFormattedFaaliyetExcel(logSsId);
+      if (faalBlob) attachments.push(faalBlob);
     } catch (e) {
       console.error("Error attaching Faaliyet: " + e.toString());
     }
   }
 
-  // C) ONLINE EXCEL DOSYALARI
-  if (upperReports.includes("ONLİNE") || upperReports.includes("ONLINE") || upperReports.includes("HAVA ARACI EXCELİ")) {
-    var platformIds = {
-      "Bell-429": "1D83TF8K1QG30kBv2sCqnPCMYsdSbaJfcsw-E3S5A9VQ",
-      "AT-802": "1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4",
-      "T-70": "10Zsl_8A-7zx0lI-qCj5YDvVxMJlJsWI0TY7vetnkpsw",
-      "B-360": "1KB2pplUH4H9CYlkHjkkC2uQfSCHy1G5rXSFzraKTLk0",
-      "C-650": "1hlNZdkyBzVsj_zf-ES_CNfear0Ju80qAx6S1R-GKSyE",
-    };
+  // C) ONLINE EXCEL DOSYALARI (Her bir hava aracı platformu)
+  if (wantsOnline) {
+    var platformConfigs = [
+      { name: "Bell-429", id: "1D83TF8K1QG30kBv2sCqnPCMYsdSbaJfcsw-E3S5A9VQ", fallbackSheet: null },
+      { name: "AT-802", id: "1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4", fallbackSheet: "GÜNLÜK DURUM" },
+      { name: "T-70", id: "10Zsl_8A-7zx0lI-qCj5YDvVxMJlJsWI0TY7vetnkpsw", fallbackSheet: null },
+      { name: "B-360", id: "1KB2pplUH4H9CYlkHjkkC2uQfSCHy1G5rXSFzraKTLk0", fallbackSheet: null },
+      { name: "C-650", id: "1hlNZdkyBzVsj_zf-ES_CNfear0Ju80qAx6S1R-GKSyE", fallbackSheet: null }
+    ];
 
-    for (var platform in platformIds) {
+    for (var pIdx = 0; pIdx < platformConfigs.length; pIdx++) {
+      var pCfg = platformConfigs[pIdx];
       try {
-        var blob = getSheetAsExcel(platformIds[platform], platform + "_Online_Excel.xlsx");
-        if (blob) attachments.push(blob);
+        var pBlob = getSheetAsExcel(pCfg.id, pCfg.name + "_Online_Excel.xlsx", pCfg.fallbackSheet);
+        if (pBlob) attachments.push(pBlob);
+        if (pIdx < platformConfigs.length - 1) Utilities.sleep(300);
       } catch (e) {
-        console.error("Error attaching " + platform + ": " + e.toString());
+        console.error("Error attaching " + pCfg.name + ": " + e.toString());
       }
     }
   }
@@ -2488,12 +2642,7 @@ function sendReportEmail(recipient, customAttachments, ss) {
 
   if (attachments.length === 0) {
     console.error("No attachments to send for: " + targetEmail + ". Skipping email.");
-    return;
-  }
-
-  if (attachments.length === 0) {
-    console.error("No attachments found for " + targetEmail + ". Skipping email.");
-    return;
+    return { sent: false, attachmentCount: 0, attachmentNames: [], error: "Seçili raporlar için eklenecek dosya oluşturulamadı." };
   }
 
   var liveAppUrl = "https://filodurumlar-bakimsube.netlify.app";
@@ -2516,9 +2665,16 @@ function sendReportEmail(recipient, customAttachments, ss) {
     htmlBody: htmlBody,
     attachments: attachments,
   });
+
+  var attachmentNames = attachments.map(function(a) {
+    return (a && typeof a.getName === "function") ? a.getName() : "attachment";
+  });
+  return { sent: true, attachmentCount: attachments.length, attachmentNames: attachmentNames };
 }
 
-function getSheetAsExcel(ssId, name) {
+function getSheetAsExcel(ssId, name, fallbackSheetName) {
+  var tempFile = null;
+  var fallbackSs = null;
   try {
     var ss = SpreadsheetApp.openById(ssId);
     var sheets = ss.getSheets();
@@ -2531,13 +2687,11 @@ function getSheetAsExcel(ssId, name) {
         n.includes("SAATLİK FAALİYET GÜNLÜĞÜ") ||
         n.includes("SAATLIK FAALIYET GUNLUGU") ||
         n.includes("LOG KAYITLARI") ||
-        n.includes("LOG KAYITLARI") ||
         n.includes("LOG")
       );
     });
 
     var targetSsId = ssId;
-    var tempFile = null;
 
     if (hasLogSheets) {
       try {
@@ -2555,7 +2709,6 @@ function getSheetAsExcel(ssId, name) {
             n.includes("SAATLİK FAALİYET GÜNLÜĞÜ") ||
             n.includes("SAATLIK FAALIYET GUNLUGU") ||
             n.includes("LOG KAYITLARI") ||
-            n.includes("LOG KAYITLARI") ||
             n.includes("LOG")
           ) {
             if (tempSs.getSheets().length > 1) {
@@ -2565,52 +2718,47 @@ function getSheetAsExcel(ssId, name) {
         });
         SpreadsheetApp.flush();
       } catch (copyErr) {
-        console.error(
-          "Error creating filtered copy for " +
-            name +
-            ": " +
-            copyErr.toString(),
-        );
-        // Fallback to original if copy fails
+        console.error("Error creating filtered copy for " + name + ": " + copyErr.toString());
         targetSsId = ssId;
       }
     }
 
-    var url =
-      "https://docs.google.com/spreadsheets/d/" +
-      targetSsId +
-      "/export?format=xlsx";
-    var token = ScriptApp.getOAuthToken();
-    var response = UrlFetchApp.fetch(url, {
-      headers: {
-        Authorization: "Bearer " + token,
-      },
-      muteHttpExceptions: true,
-    });
+    var blob = exportSpreadsheetAsXlsxBlob_(targetSsId, name);
+    if (blob) return blob;
 
-    if (response.getResponseCode() !== 200) {
-      console.error(
-        "Failed to fetch Excel for ID " +
-          targetSsId +
-          ". Status: " +
-          response.getResponseCode(),
-      );
-      if (tempFile) tempFile.setTrashed(true);
-      return null;
+    // Fallback 1: Try exporting original spreadsheet directly if filtered copy failed
+    if (targetSsId !== ssId) {
+      blob = exportSpreadsheetAsXlsxBlob_(ssId, name);
+      if (blob) return blob;
     }
 
-    var blob = response.getBlob().setName(name);
-
-    if (tempFile) {
-      tempFile.setTrashed(true);
+    // Fallback 2: Copy main status sheet to a clean temporary spreadsheet and export it
+    var sourceSheet = fallbackSheetName ? findSheet(ss, fallbackSheetName) : null;
+    if (!sourceSheet) sourceSheet = sheets[0];
+    if (sourceSheet) {
+      fallbackSs = SpreadsheetApp.create("TEMP_SHEET_EXPORT_" + name);
+      var copiedSheet = sourceSheet.copyTo(fallbackSs);
+      copiedSheet.setName(sourceSheet.getName());
+      var defaultSheet = fallbackSs.getSheets()[0];
+      if (defaultSheet && fallbackSs.getSheets().length > 1) {
+        fallbackSs.deleteSheet(defaultSheet);
+      }
+      SpreadsheetApp.flush();
+      blob = exportSpreadsheetAsXlsxBlob_(fallbackSs.getId(), name);
+      if (blob) return blob;
     }
 
-    return blob;
-  } catch (e) {
-    console.error(
-      "Exception in getSheetAsExcel for ID " + ssId + ": " + e.toString(),
-    );
     return null;
+  } catch (e) {
+    console.error("Exception in getSheetAsExcel for ID " + ssId + ": " + e.toString());
+    return null;
+  } finally {
+    if (tempFile) {
+      try { tempFile.setTrashed(true); } catch (ignore) {}
+    }
+    if (fallbackSs) {
+      try { DriveApp.getFileById(fallbackSs.getId()).setTrashed(true); } catch (ignore2) {}
+    }
   }
 }
 
@@ -3212,6 +3360,61 @@ function performDailyMidnightLogging() {
   });
 }
 
+function resolveAT802HeadersLOG(sheet) {
+  var defaults = {
+    kNo: 1,
+    durum: 2,
+    detail: 3,
+    loc: 4,
+    gHour: 5,
+    desc: 38,
+    fHourCols: [21, 23, 25, 27, 29, 31, 33]
+  };
+  try {
+    var topRows = sheet.getRange("A1:AZ2").getDisplayValues();
+    var row1 = (topRows[0] || []).map(function(h) {
+      return String(h || "").replace(/\s+/g, " ").trim().toLocaleUpperCase("tr-TR");
+    });
+    var row2 = (topRows[1] || []).map(function(h) {
+      return String(h || "").replace(/\s+/g, " ").trim().toLocaleUpperCase("tr-TR");
+    });
+    var findCol = function(predicate, fallback) {
+      for (var i = 0; i < row2.length; i++) {
+        if (predicate(row2[i], i)) return i;
+      }
+      for (var j = 0; j < row1.length; j++) {
+        if (predicate(row1[j], j)) return j;
+      }
+      return fallback;
+    };
+    var fHourCols = [];
+    for (var c = 1; c < row2.length; c++) {
+      if (row2[c] === "KALAN SAAT") {
+        var prev = row2[c - 1] || "";
+        if (!/\b(25|50)\s*SAATL[İI]K/.test(prev)) {
+          fHourCols.push(c);
+        }
+      }
+    }
+    return {
+      kNo: findCol(function(h) { return h.indexOf("KUYRUK") !== -1; }, defaults.kNo),
+      durum: findCol(function(h) { return h.indexOf("DURUM") !== -1 && h.indexOf("SEBEB") === -1 && h.indexOf("AYRINTI") === -1; }, defaults.durum),
+      detail: findCol(function(h) { return h.indexOf("SEBEB") !== -1 || h.indexOf("AYRINTI") !== -1; }, defaults.detail),
+      loc: findCol(function(h) { return h.indexOf("LOKASYON") !== -1 || h.indexOf("KONUM") !== -1; }, defaults.loc),
+      gHour: findCol(function(h) { return h.indexOf("GÖVDE") !== -1 || h.indexOf("GOVDE") !== -1; }, defaults.gHour),
+      desc: findCol(function(h) {
+        return (h.indexOf("AÇIKLAMA") !== -1 || h.indexOf("ACIKLAMA") !== -1) &&
+               h.indexOf("KALAN") === -1 &&
+               h.indexOf("GÜN") === -1 &&
+               h.indexOf("GUN") === -1;
+      }, defaults.desc),
+      fHourCols: fHourCols.length > 0 ? fHourCols : defaults.fHourCols
+    };
+  } catch (e) {
+    return defaults;
+  }
+}
+
 function getFleetDataFromServer() {
   var configs = [
     {
@@ -3237,7 +3440,7 @@ function getFleetDataFromServer() {
         konum: "E3:E50",
         faydaliSaat: "V3:AI50",
         govdeUcusSaati: "F3:F50",
-        aciklama: "AL3:AL50",
+        aciklama: "AM3:AM50",
       },
     },
     {
@@ -3295,12 +3498,55 @@ function getFleetDataFromServer() {
       }
 
       var data = {};
-      for (var key in config.mapping) {
-        var range = sheet.getRange(config.mapping[key]);
-        if (key === "aciklama" || key === "durumAyrintisi") {
-          data[key] = range.getValues(); // Raw values for text fields
-        } else {
-          data[key] = range.getDisplayValues();
+      if (config.type === "AT-802") {
+        var atHeadersServer = resolveAT802HeadersLOG(sheet);
+        var atDisplay = sheet.getRange("A3:AZ50").getDisplayValues();
+        var atRaw = sheet.getRange("A3:AZ50").getValues();
+        data.kuyrukNo = [];
+        data.durum = [];
+        data.durumAyrintisi = [];
+        data.konum = [];
+        data.faydaliSaat = [];
+        data.govdeUcusSaati = [];
+        data.aciklama = [];
+        for (var ar = 0; ar < atDisplay.length; ar++) {
+          var dRow = atDisplay[ar];
+          var rRow = atRaw[ar];
+          var tailCell = String(dRow[atHeadersServer.kNo] || "").trim();
+          var tailHit = tailCell.match(/OR-\d+/i);
+          if (!tailHit) {
+            data.kuyrukNo.push([""]);
+            data.durum.push([""]);
+            data.durumAyrintisi.push([""]);
+            data.konum.push([""]);
+            data.faydaliSaat.push([]);
+            data.govdeUcusSaati.push([""]);
+            data.aciklama.push([""]);
+            continue;
+          }
+          data.kuyrukNo.push([dRow[atHeadersServer.kNo]]);
+          data.durum.push([dRow[atHeadersServer.durum]]);
+          data.durumAyrintisi.push([dRow[atHeadersServer.detail]]);
+          data.konum.push([dRow[atHeadersServer.loc]]);
+          data.govdeUcusSaati.push([dRow[atHeadersServer.gHour]]);
+          data.aciklama.push([dRow[atHeadersServer.desc]]);
+          data.faydaliSaat.push(
+            atHeadersServer.fHourCols.map(function (cIdx) {
+              var dispVal = dRow[cIdx];
+              return dispVal !== undefined && dispVal !== null && String(dispVal).trim() !== ""
+                ? dispVal
+                : rRow[cIdx];
+            })
+          );
+        }
+      } else {
+        for (var key in config.mapping) {
+          var range = sheet.getRange(config.mapping[key]);
+          if (key === "aciklama" || key === "durumAyrintisi") {
+            data[key] = range.getValues(); // Raw values for text fields
+          } else {
+            data[key] = range.getDisplayValues();
+          }
         }
       }
 
@@ -3353,7 +3599,7 @@ function getFleetDataFromServer() {
               var val = data[key][i];
               item[key] = val.length === 1 ? val[0] : val;
               if (key === "aciklama" || key === "durumAyrintisi") {
-                item[key] = String(item[key]); // Force string
+                item[key] = String(item[key] || ""); // Force string
               }
             }
           }
@@ -3390,7 +3636,7 @@ function generateFormattedEnvanterExcel(ssId) {
       { type: 'C-650', id: '1hlNZdkyBzVsj_zf-ES_CNfear0Ju80qAx6S1R-GKSyE', range: 'A3:P20', map: {kNo:0, durum:13, detail:14, desc:15, loc:12, gHour:4, fHour:8} },
       { type: 'B-360', id: '1KB2pplUH4H9CYlkHjkkC2uQfSCHy1G5rXSFzraKTLk0', range: 'A3:P20', map: {kNo:0, durum:13, detail:14, desc:15, loc:12, gHour:4, fHour:8} },
       { type: 'Bell-429', id: '1D83TF8K1QG30kBv2sCqnPCMYsdSbaJfcsw-E3S5A9VQ', range: 'A3:O30', map: {kNo:0, durum:12, detail:13, desc:14, loc:11, gHour:4, fHour:8} },
-      { type: 'AT-802', id: '1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4', sheet: 'GÜNLÜK DURUM', range: 'B3:AL200', map: {kNo:0, durum:1, detail:2, desc:36, loc:3, gHour:4, fHourStart:20, fHourEnd:33} },
+      { type: 'AT-802', id: '1vyGHaD5k1H11Fokl5wUKB0fadJGmOugjbd42zLdtDz4', sheet: 'GÜNLÜK DURUM', range: 'A3:AZ50' },
       { type: 'T-70', id: '10Zsl_8A-7zx0lI-qCj5YDvVxMJlJsWI0TY7vetnkpsw', range: 'A4:S30', map: {kNo:0, durum:16, detail:17, desc:18, loc:15, gHour:4, fHour:13} }
     ];
 
@@ -3401,23 +3647,36 @@ function generateFormattedEnvanterExcel(ssId) {
         var pSheet = config.sheet ? pSs.getSheetByName(config.sheet) : pSs.getSheets()[0];
         var displayValues = pSheet.getRange(config.range).getDisplayValues();
         var rawValues = pSheet.getRange(config.range).getValues();
+        var atHeaders = config.type === 'AT-802' ? resolveAT802HeadersLOG(pSheet) : null;
+        var atAllSheets = config.type === 'AT-802' ? pSs.getSheets() : [];
         
         displayValues.forEach(function(row, rIdx) {
-          var kNo = String(row[config.map.kNo] || "").trim();
-          var durum = String(row[config.map.durum] || "").trim();
+          var kNoCol = config.type === 'AT-802' ? atHeaders.kNo : config.map.kNo;
+          var durumCol = config.type === 'AT-802' ? atHeaders.durum : config.map.durum;
+          var detailCol = config.type === 'AT-802' ? atHeaders.detail : config.map.detail;
+          var descCol = config.type === 'AT-802' ? atHeaders.desc : config.map.desc;
+          var locCol = config.type === 'AT-802' ? atHeaders.loc : config.map.loc;
+          var gHourCol = config.type === 'AT-802' ? atHeaders.gHour : config.map.gHour;
+
+          var kNo = String(row[kNoCol] || "").trim();
+          var durum = String(row[durumCol] || "").trim();
           
           // Skip empty or placeholder rows
           if (kNo === "" || kNo.toUpperCase().indexOf("XX") !== -1) return;
           if (durum === "" || durum === "-") return;
 
-          var cagriKodu = getCallSignByTail(kNo.match(/OR-\d+/i) ? kNo.match(/OR-\d+/i)[0].toUpperCase() : kNo);
+          var orMatch = kNo.match(/OR-\d+/i);
+          if (config.type === 'AT-802' && !orMatch) return;
+          var normalizedKNo = orMatch ? orMatch[0].toUpperCase() : kNo;
+          var cagriKodu = getCallSignByTail(normalizedKNo);
           if (String(cagriKodu || "").toUpperCase().indexOf("XX") !== -1) return;
 
           if (kNo && kNo.trim() !== "") {
             var faydaliSaatFormatted = "-";
             if (config.type === 'AT-802') {
               var minVal = null;
-              for (var c = config.map.fHourStart; c <= config.map.fHourEnd; c++) {
+              for (var fi = 0; fi < atHeaders.fHourCols.length; fi++) {
+                var c = atHeaders.fHourCols[fi];
                 var p = parseSingleCellToHour(displayValues[rIdx][c], config.type);
                 if (p === null) p = parseSingleCellToHour(rawValues[rIdx][c], config.type);
                 if (p !== null && (minVal === null || p < minVal)) minVal = p;
@@ -3439,15 +3698,26 @@ function generateFormattedEnvanterExcel(ssId) {
               faydaliSaatFormatted = formatToHHMM(p, config.type);
             }
 
+            var gHourVal = row[gHourCol];
+            if (config.type === 'AT-802' && (!gHourVal || String(gHourVal).trim() === "" || String(gHourVal).trim() === "-" || String(gHourVal).trim() === "0")) {
+              var techSheet = getTechSheet(atAllSheets, normalizedKNo);
+              if (techSheet) {
+                var techGovdeSaat = techSheet.getRange("B11").getDisplayValue();
+                if (techGovdeSaat && techGovdeSaat !== "" && techGovdeSaat !== "-") {
+                  gHourVal = techGovdeSaat;
+                }
+              }
+            }
+
             fleetData.push({
-              kuyrukNo: kNo,
-              cagriKodu: getCallSignByTail(kNo.match(/OR-\d+/i) ? kNo.match(/OR-\d+/i)[0].toUpperCase() : kNo),
+              kuyrukNo: normalizedKNo,
+              cagriKodu: cagriKodu,
               tip: config.type,
-              durum: row[config.map.durum],
-              durumAyrintisi: row[config.map.detail],
-              aciklama: row[config.map.desc],
-              konum: row[config.map.loc],
-              govdeUcusSaati: row[config.map.gHour],
+              durum: row[durumCol],
+              durumAyrintisi: row[detailCol],
+              aciklama: String(row[descCol] || ""),
+              konum: row[locCol],
+              govdeUcusSaati: gHourVal,
               faydaliSaat: faydaliSaatFormatted
             });
           }
@@ -3509,7 +3779,7 @@ function generateFormattedEnvanterExcel(ssId) {
       var currentRow = startRow + idx;
       
       // Calculate dynamic row height based on description text length to prevent clipping of description text
-      var textToMeasure = item.aciklama || "";
+      var textToMeasure = String(item.aciklama || "");
       var textLines = textToMeasure.split("\n");
       var calculatedLinesCount = 0;
       textLines.forEach(function(line) {
@@ -3550,7 +3820,7 @@ function generateFormattedEnvanterExcel(ssId) {
         item.durumAyrintisi && item.durumAyrintisi !== "-" ? String(item.durumAyrintisi).toUpperCase() : "", // DURUM AYRINTISI
         String(item.konum || "").toUpperCase(), // KONUM
         faydaliSaatFormatted,  // FAYDALI SAAT
-        item.aciklama          // AÇIKLAMA
+        String(item.aciklama || "") // AÇIKLAMA
       ];
       
       var range = tempSheet.getRange(currentRow, 1, 1, 10);
@@ -3624,12 +3894,11 @@ function generateFormattedEnvanterExcel(ssId) {
 
     SpreadsheetApp.flush();
 
-    var url = "https://docs.google.com/spreadsheets/d/" + tempSs.getId() + "/export?format=xlsx";
-    var token = ScriptApp.getOAuthToken();
-    var response = UrlFetchApp.fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
-    var blob = response.getBlob().setName("ENVANTER RAPORU.xlsx");
-    DriveApp.getFileById(tempSs.getId()).setTrashed(true);
-    return blob;
+    try {
+      return exportSpreadsheetAsXlsxBlob_(tempSs.getId(), "ENVANTER RAPORU.xlsx");
+    } finally {
+      try { DriveApp.getFileById(tempSs.getId()).setTrashed(true); } catch (ignore) {}
+    }
   } catch (e) {
     console.error("Envanter Excel Error: " + e.toString());
     return null;
@@ -3717,12 +3986,11 @@ function generateFormattedFaaliyetExcel(ssId) {
 
     tempSheet.autoResizeColumns(1, h1.length);
     SpreadsheetApp.flush();
-    var url = "https://docs.google.com/spreadsheets/d/" + tempSs.getId() + "/export?format=xlsx";
-    var token = ScriptApp.getOAuthToken();
-    var response = UrlFetchApp.fetch(url, { headers: { 'Authorization': 'Bearer ' + token } });
-    var blob = response.getBlob().setName("Faaliyet_Cizelgesi.xlsx");
-    DriveApp.getFileById(tempSs.getId()).setTrashed(true);
-    return blob;
+    try {
+      return exportSpreadsheetAsXlsxBlob_(tempSs.getId(), "Faaliyet_Cizelgesi.xlsx");
+    } finally {
+      try { DriveApp.getFileById(tempSs.getId()).setTrashed(true); } catch (ignore) {}
+    }
   } catch (e) {
     console.error("Faaliyet Excel Error: " + e.toString());
     return null;
@@ -3732,7 +4000,7 @@ function generateFormattedFaaliyetExcel(ssId) {
 function getAbbreviation(kuyrukNo) {
   var t = String(kuyrukNo).trim().toUpperCase();
   if (['OR-2021', 'OR-2022', 'OR-2023', 'OR-2037'].indexOf(t) !== -1) return ' (DA)';
-  if (['OR-2024', 'OR-2025', 'OR-2026', 'OR-2027', 'OR-2028', 'OR-2029', 'OR-2030', 'OR-2031'].indexOf(t) !== -1) return ' (SA)';
+  if (['OR-2024', 'OR-2025', 'OR-2026', 'OR-2027', 'OR-2028', 'OR-2029', 'OR-2030', 'OR-2031', 'OR-2039', 'OR-2040'].indexOf(t) !== -1) return ' (SA)';
   if (t === 'OR-2036') return ' (DL)';
   if (t === 'OR-2038') return ' (SL)';
   if (t === 'OR-1020') return ' (H)';

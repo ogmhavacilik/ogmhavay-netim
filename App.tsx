@@ -57,33 +57,16 @@ const App = () => {
   const [activeReportTab, setActiveReportTab] = useState<'daily' | 'location' | 'activity'>('daily');
   const showActivity = activeReportTab === 'activity';
   const setShowActivity = (val: boolean) => setActiveReportTab(val ? 'activity' : 'daily');
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(true);
+  const [hasInitialLiveSync, setHasInitialLiveSync] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'checking' | 'updated' | 'no-change' | 'error'>('idle');
   const lastSyncSignatureRef = useRef<string>('');
   
-  const [fleet, setFleet] = useState<Aircraft[]>(() => {
-    try {
-      const cached = safeStorage.getItem('ogm_fleet_cache_v2');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length >= 10) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.warn('Fleet cache read error:', e);
-    }
-    return [];
-  });
+  const [fleet, setFleet] = useState<Aircraft[]>([]);
+  const fleetRef = useRef<Aircraft[]>(fleet);
 
   useEffect(() => {
-    if (fleet && fleet.length >= 10) {
-      try {
-        safeStorage.setItem('ogm_fleet_cache_v2', JSON.stringify(fleet));
-      } catch (e) {
-        console.warn('Fleet cache write error:', e);
-      }
-    }
+    fleetRef.current = fleet;
   }, [fleet]);
 
   const [activities, setActivities] = useState<AircraftActivity[]>([]);
@@ -91,6 +74,10 @@ const App = () => {
   const [selectedAircraft, setSelectedAircraft] = useState<Aircraft | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const notificationsRef = useRef<AppNotification[]>(notifications);
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [oplCheckStatus, setOplCheckStatus] = useState<Record<string, 'pending' | 'checking' | 'done'>>({});
   
@@ -137,7 +124,11 @@ const App = () => {
   const getNotificationKey = (n: AppNotification): string => {
     const id = String(n.id || '').trim();
     if (id && !id.startsWith('legacy_') && !id.startsWith('sheet_')) return `id:${id}`;
-    return `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
+    return `${String(n.tarih || '').trim()}|${String(n.kuyrukNo || '').trim().toUpperCase()}|${String(n.kolon || '').trim().toUpperCase()}|${String(n.mesaj || '').trim()}`;
+  };
+
+  const getNotificationSignature = (n: AppNotification): string => {
+    return `${String(n.tarih || '').trim()}|${String(n.kuyrukNo || '').trim().toUpperCase()}|${String(n.kolon || '').trim().toUpperCase()}|${String(n.mesaj || '').trim()}`;
   };
 
   const getLocalReadKeys = (): Set<string> => {
@@ -191,42 +182,63 @@ const App = () => {
     }
   }, []);
 
-  const markInboxNotificationsAsRead = useCallback(async () => {
-    let unreadIds: string[] = [];
+  const markInboxNotificationsAsRead = useCallback(async (forceSync?: unknown) => {
+    const shouldForce = forceSync === true;
+    const currentNotifications = notificationsRef.current;
+    const hasUnread = currentNotifications.some(n => !n.isRead && n.durum !== 'OKUNDU');
+    if (!shouldForce && !hasUnread) return;
+
     const readAt = new Date().toISOString();
+    const localRead = getLocalReadKeys();
+    const allIds: string[] = [];
+    const allSignatures: string[] = [];
 
-    setNotifications(prev => {
-      const hasUnread = prev.some(n => !n.isRead && n.durum !== 'OKUNDU');
-      if (!hasUnread) return prev;
-
-      const localRead = getLocalReadKeys();
-      unreadIds = prev
-        .filter(n => !n.isRead && n.durum !== 'OKUNDU')
-        .map(n => String(n.id || '').trim())
-        .filter(Boolean);
-
-      prev.forEach(n => {
-        localRead.add(getNotificationKey(n));
-        localRead.add(`${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`);
-        if (n.id) localRead.add(`id:${String(n.id).trim()}`);
-      });
-      saveLocalReadKeys(localRead);
-
-      return prev.map(n => ({
-        ...n,
-        isRead: true,
-        durum: 'OKUNDU',
-        readAt: n.readAt || readAt
-      }));
+    currentNotifications.forEach(n => {
+      const sig = getNotificationSignature(n);
+      const key = getNotificationKey(n);
+      localRead.add(key);
+      localRead.add(sig);
+      localRead.add(`${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`);
+      allSignatures.push(sig);
+      const idStr = String(n.id || '').trim();
+      if (idStr) {
+        localRead.add(`id:${idStr}`);
+        allIds.push(idStr);
+      }
     });
+    saveLocalReadKeys(localRead);
 
-    if (unreadIds.length === 0) return;
+    if (hasUnread) {
+      const updatedList = currentNotifications.map(n =>
+        n.isRead && n.durum === 'OKUNDU'
+          ? n
+          : {
+              ...n,
+              isRead: true,
+              durum: 'OKUNDU',
+              readAt: n.readAt || readAt
+            }
+      );
+      notificationsRef.current = updatedList;
+      setNotifications(prev =>
+        prev.map(n =>
+          n.isRead && n.durum === 'OKUNDU'
+            ? n
+            : {
+                ...n,
+                isRead: true,
+                durum: 'OKUNDU',
+                readAt: n.readAt || readAt
+              }
+        )
+      );
+    }
 
     try {
       const res = await fetch('/api/inbox/read', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: unreadIds })
+        body: JSON.stringify({ markAll: true, ids: allIds, signatures: allSignatures })
       });
       const ct = res.headers.get('content-type') || '';
       if (res.ok && ct.includes('application/json')) return;
@@ -239,7 +251,9 @@ const App = () => {
         action: 'markInboxNotificationsRead',
         sheetId: MAIL_LOG_SHEET_ID,
         sheetName: 'Gelen Kutusu',
-        ids: unreadIds
+        markAll: true,
+        ids: allIds,
+        signatures: allSignatures
       });
     } catch (err) {
       console.warn('Inbox mark-read error:', err);
@@ -283,15 +297,16 @@ const App = () => {
       const localRead = getLocalReadKeys();
       setNotifications(prev => {
         const map = new Map<string, AppNotification>();
-        const getSig = (n: AppNotification) => `${n.tarih}|${n.kuyrukNo}|${n.kolon}|${n.mesaj}`;
         [...prev, ...loadedItems!].forEach((item: AppNotification) => {
           if (!item || !item.mesaj) return;
-          const sig = getSig(item);
+          const sig = getNotificationSignature(item);
+          const legacySig = `${item.tarih}|${item.kuyrukNo}|${item.kolon}|${item.mesaj}`;
           const key = getNotificationKey(item);
           const itemRead =
             Boolean(item.isRead) ||
             String(item.durum || '').toUpperCase() === 'OKUNDU' ||
             localRead.has(sig) ||
+            localRead.has(legacySig) ||
             localRead.has(key) ||
             (item.id ? localRead.has(`id:${String(item.id).trim()}`) : false);
 
@@ -311,7 +326,9 @@ const App = () => {
             });
           }
         });
-        return Array.from(map.values()).slice(0, 300);
+        const mergedList = Array.from(map.values()).slice(0, 300);
+        notificationsRef.current = mergedList;
+        return mergedList;
       });
     }
   }, []);
@@ -330,7 +347,7 @@ const App = () => {
 
   useEffect(() => {
     if (isAdminOpen) {
-      markInboxNotificationsAsRead();
+      markInboxNotificationsAsRead(true);
     }
   }, [isAdminOpen, markInboxNotificationsAsRead]);
 
@@ -831,7 +848,9 @@ const App = () => {
       isRead: false,
       durum: 'OKUNMADI'
     };
-    setNotifications(prev => [manualNotif, ...prev].slice(0, 300));
+    const nextNotifs = [manualNotif, ...notificationsRef.current].slice(0, 300);
+    notificationsRef.current = nextNotifs;
+    setNotifications(nextNotifs);
     persistInboxNotifications([manualNotif]);
   };
 
@@ -843,106 +862,109 @@ const App = () => {
     const formattedDate = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
     let discoveredChanges: AppNotification[] = [];
 
-    setFleet(prevFleet => {
-      const updatedFleet = [...prevFleet];
+    const updatedFleet = [...fleetRef.current];
+
+    incomingData.forEach(incoming => {
+      if (!incoming.kuyrukNo) return;
+      const incomingKNo = String(incoming.kuyrukNo).trim().toUpperCase();
       
-      incomingData.forEach(incoming => {
-        if (!incoming.kuyrukNo) return;
-        const incomingKNo = String(incoming.kuyrukNo).trim().toUpperCase();
-        
-        const existingIdx = updatedFleet.findIndex(a => 
-          String(a.kuyrukNo).trim().toUpperCase() === incomingKNo
-        );
-        const existing = existingIdx !== -1 ? updatedFleet[existingIdx] : null;
-        
-        if (existing && initialSyncDone.current) {
-          ['durum', 'konum', 'durumAyrintisi', 'faydaliSaat', 'govdeUcusSaati', 'aciklama'].forEach(col => {
-            const key = col as keyof Aircraft;
-            const oldVal = String(existing[key] || '').trim();
-            const newVal = String(incoming[key] || '').trim();
+      const existingIdx = updatedFleet.findIndex(a => 
+        String(a.kuyrukNo).trim().toUpperCase() === incomingKNo
+      );
+      const existing = existingIdx !== -1 ? updatedFleet[existingIdx] : null;
+      
+      if (existing && initialSyncDone.current) {
+        ['durum', 'konum', 'durumAyrintisi', 'faydaliSaat', 'govdeUcusSaati', 'aciklama'].forEach(col => {
+          const key = col as keyof Aircraft;
+          const oldVal = String(existing[key] || '').trim();
+          const newVal = String(incoming[key] || '').trim();
 
-            if (oldVal !== newVal) {
-              const labelMap: Record<string, string> = {
-                'durum': 'DURUM',
-                'konum': 'KONUM',
-                'durumAyrintisi': 'DURUM AYRINTISI',
-                'faydaliSaat': 'FAYDALI SAAT',
-                'govdeUcusSaati': 'GÖVDE UÇUŞ SAATİ',
-                'aciklama': 'AÇIKLAMA'
-              };
-              const colLabel = labelMap[col] || col.toUpperCase();
-              
-              discoveredChanges.push({
-                id: Math.random().toString(36).substr(2, 9),
-                platform: platform,
-                kuyrukNo: existing.kuyrukNo,
-                kolon: colLabel,
-                oncekiDeger: oldVal, 
-                yeniDeger: newVal,
-                mesaj: `${existing.kuyrukNo} uçağı için ${colLabel} verisi ${oldVal} → ${newVal} olarak değiştirilmiştir.`,
-                tarih: timestamp,
-                isRead: false,
-                durum: 'OKUNMADI'
-              });
-            }
-          });
-        }
-
-        if (existingIdx !== -1) {
-          const oldRaw = updatedFleet[existingIdx].govdeUcusSaatiRaw;
-          const newRaw = incoming.govdeUcusSaatiRaw;
-          
-          // Monotonically Increasing Rule: 
-          // If the new raw value is smaller than existing, ignore the hour update to prevent 5-second flickering
-          const isDecreasing = (oldRaw !== undefined && oldRaw !== null && newRaw !== undefined && newRaw !== null && newRaw < oldRaw - 0.05); // Allow some jitter?
-          
-          const mergeData = { ...incoming };
-          if (isDecreasing) {
-            console.warn(`[STABILITY] Blocked decreasing hours for ${incomingKNo}: ${oldRaw} -> ${newRaw}`);
-            delete mergeData.govdeUcusSaati;
-            delete mergeData.govdeUcusSaatiRaw;
-          }
-
-          updatedFleet[existingIdx] = { ...updatedFleet[existingIdx], ...mergeData } as Aircraft;
-        } else {
-          // Yeni Ekle - Sadece kuyruk no geçerli görünüyorsa (T-70 junk koruması)
-          const isJunkT70 = incoming.tip === 'T-70' && !incomingKNo.includes('OR-') && !incomingKNo.includes('10');
-          if (!isJunkT70) {
-            updatedFleet.push(incoming as Aircraft);
-          }
-        }
-
-        setActivities(prevActivities => {
-          let newActivities = [...prevActivities];
-          const existsIdx = newActivities.findIndex(act => act.kuyrukNo === incoming.kuyrukNo);
-          const now = new Date();
-          const currentDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-          const newCode = (incoming.assignedCode || 'F') as DailyStatusCode;
-
-          if (existsIdx !== -1) {
-            newActivities[existsIdx] = {
-              ...newActivities[existsIdx],
-              dailyStatuses: { ...(newActivities[existsIdx].dailyStatuses || {}), [currentDateStr]: newCode },
-              hourlyStatuses: newActivities[existsIdx].hourlyStatuses || {},
-              intraDayCompletions: newActivities[existsIdx].intraDayCompletions || {},
-              intraDayDurations: newActivities[existsIdx].intraDayDurations || {}
+          if (oldVal !== newVal) {
+            const labelMap: Record<string, string> = {
+              'durum': 'DURUM',
+              'konum': 'KONUM',
+              'durumAyrintisi': 'DURUM AYRINTISI',
+              'faydaliSaat': 'FAYDALI SAAT',
+              'govdeUcusSaati': 'GÖVDE UÇUŞ SAATİ',
+              'aciklama': 'AÇIKLAMA'
             };
-          } else {
-            newActivities.push({
-              kuyrukNo: incoming.kuyrukNo || '',
-              cagriKodu: incoming.cagriKodu || getCallSignByTail(incoming.kuyrukNo || ''),
-              tip: incoming.tip || platform,
-              dailyStatuses: { [currentDateStr]: newCode },
-              hourlyStatuses: {},
-              intraDayCompletions: {},
-              intraDayDurations: {}
+            const colLabel = labelMap[col] || col.toUpperCase();
+            
+            discoveredChanges.push({
+              id: `chg_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+              platform: platform,
+              kuyrukNo: existing.kuyrukNo,
+              kolon: colLabel,
+              oncekiDeger: oldVal, 
+              yeniDeger: newVal,
+              mesaj: `${existing.kuyrukNo} uçağı için ${colLabel} verisi ${oldVal} → ${newVal} olarak değiştirilmiştir.`,
+              tarih: timestamp,
+              isRead: false,
+              durum: 'OKUNMADI'
             });
           }
-          return newActivities;
         });
+      }
+
+      if (existingIdx !== -1) {
+        const oldRaw = updatedFleet[existingIdx].govdeUcusSaatiRaw;
+        const newRaw = incoming.govdeUcusSaatiRaw;
+        
+        // Monotonically Increasing Rule: 
+        // If the new raw value is smaller than existing, ignore the hour update to prevent 5-second flickering
+        const isDecreasing = (oldRaw !== undefined && oldRaw !== null && newRaw !== undefined && newRaw !== null && newRaw < oldRaw - 0.05);
+        
+        const mergeData = { ...incoming };
+        if (isDecreasing) {
+          console.warn(`[STABILITY] Blocked decreasing hours for ${incomingKNo}: ${oldRaw} -> ${newRaw}`);
+          delete mergeData.govdeUcusSaati;
+          delete mergeData.govdeUcusSaatiRaw;
+        }
+
+        updatedFleet[existingIdx] = { ...updatedFleet[existingIdx], ...mergeData } as Aircraft;
+      } else {
+        // Yeni Ekle - Sadece kuyruk no geçerli görünüyorsa (T-70 junk koruması)
+        const isJunkT70 = incoming.tip === 'T-70' && !incomingKNo.includes('OR-') && !incomingKNo.includes('10');
+        if (!isJunkT70) {
+          updatedFleet.push(incoming as Aircraft);
+        }
+      }
+    });
+
+    fleetRef.current = updatedFleet;
+    setFleet(updatedFleet);
+
+    setActivities(prevActivities => {
+      const newActivities = [...prevActivities];
+      const currentDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+      incomingData.forEach(incoming => {
+        if (!incoming.kuyrukNo) return;
+        const existsIdx = newActivities.findIndex(act => act.kuyrukNo === incoming.kuyrukNo);
+        const newCode = (incoming.assignedCode || 'F') as DailyStatusCode;
+
+        if (existsIdx !== -1) {
+          newActivities[existsIdx] = {
+            ...newActivities[existsIdx],
+            dailyStatuses: { ...(newActivities[existsIdx].dailyStatuses || {}), [currentDateStr]: newCode },
+            hourlyStatuses: newActivities[existsIdx].hourlyStatuses || {},
+            intraDayCompletions: newActivities[existsIdx].intraDayCompletions || {},
+            intraDayDurations: newActivities[existsIdx].intraDayDurations || {}
+          };
+        } else {
+          newActivities.push({
+            kuyrukNo: incoming.kuyrukNo || '',
+            cagriKodu: incoming.cagriKodu || getCallSignByTail(incoming.kuyrukNo || ''),
+            tip: incoming.tip || platform,
+            dailyStatuses: { [currentDateStr]: newCode },
+            hourlyStatuses: {},
+            intraDayCompletions: {},
+            intraDayDurations: {}
+          });
+        }
       });
 
-      return updatedFleet;
+      return newActivities;
     });
 
     // Log to central log if requested - Batching all aircraft in one request
@@ -969,7 +991,9 @@ const App = () => {
     }
 
     if (discoveredChanges.length > 0) {
-      setNotifications(prev => [...discoveredChanges, ...prev].slice(0, 300));
+      const nextNotifications = [...discoveredChanges, ...notificationsRef.current].slice(0, 300);
+      notificationsRef.current = nextNotifications;
+      setNotifications(nextNotifications);
       persistInboxNotifications(discoveredChanges);
     }
   }, [persistInboxNotifications]);
@@ -1693,6 +1717,7 @@ const App = () => {
       setSyncStatus('error');
     } finally {
       initialSyncDone.current = true;
+      setHasInitialLiveSync(true);
       setIsSyncing(false);
       // Reset status after a few seconds
       setTimeout(() => setSyncStatus(prev => prev === 'checking' ? 'idle' : prev), 3000);
@@ -1816,9 +1841,10 @@ const App = () => {
   }, []);
 
   useEffect(() => {
-    // Clear redirect flags after they have been initialized in state on page load
+    // Clear redirect flags and any legacy stale fleet cache on page load
     safeStorage.removeItem('redirect_view');
     safeStorage.removeItem('redirect_filter');
+    safeStorage.removeItem('ogm_fleet_cache_v2');
   }, []);
 
   useEffect(() => {
@@ -2364,7 +2390,7 @@ const App = () => {
           startDate={new Date(filterStartDate)}
           endDate={new Date(filterEndDate)}
           currentTime={new Date()}
-          isSyncing={isSyncing}
+          isSyncing={isSyncing || !hasInitialLiveSync}
         />
       </div>
 
@@ -2468,48 +2494,75 @@ const App = () => {
              </div>
           </div>
 
-          <div id="summary-container" className="bg-white p-3 sm:p-8 rounded-sm shadow-2xl overflow-hidden font-sans border border-gray-300">
-            <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mb-6 relative">
-               <div className="hidden sm:block sm:w-1/4"></div>
-               <h2 className="text-center text-lg sm:text-2xl font-black text-gray-800 uppercase tracking-tight flex-grow">ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU</h2>
-               <div className="w-full sm:w-1/4 text-center sm:text-right text-red-600 font-black text-xl">
-                  {new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
-               </div>
-            </div>
+          <div id="summary-container" className="relative bg-white p-3 sm:p-8 rounded-sm shadow-2xl overflow-hidden font-sans border border-gray-300">
+            {(!hasInitialLiveSync || (isSyncing && filteredFleet.length === 0)) && (
+              <div className="absolute inset-0 z-30 bg-white/55 backdrop-blur-md flex items-center justify-center">
+                <div className="flex flex-col items-center space-y-4 px-10 py-7 bg-white/95 rounded-2xl border border-emerald-600/30 shadow-2xl">
+                  <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
+                  <div className="text-emerald-900 font-black text-sm sm:text-base uppercase tracking-[0.25em] animate-pulse">
+                    VERİLER YÜKLENİYOR...
+                  </div>
+                </div>
+              </div>
+            )}
 
-            <div className="overflow-x-auto w-full">
-              <table id="inventory-table" className="min-w-[1200px] lg:w-full border-collapse border-[1.5px] border-black text-[12px] table-auto">
-                <thead>
-                  <tr className="bg-[#d9d9d9]">
-                    <th className="border border-black px-2 py-3 text-center font-black w-14">SIRA NO</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-32">HAVA ARACI TİPİ</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-24">ÇAĞRI KODU</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-36">KUYRUK NUMARASI</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-44 min-w-[170px]">KONUM</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-24">DURUM</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-36">DURUM AYRINTISI</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-24">FAYDALI SAAT</th>
-                    <th className="border border-black px-3 py-3 text-center font-black w-24">GÖVDE SAATİ</th>
-                    <th className="border border-black px-3 py-3 text-left font-black w-[400px] min-w-[340px]">AÇIKLAMA</th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white">
-                  {(() => {
-                    const rowSpans: number[] = [];
-                    let idx = 0;
-                    while (idx < filteredFleet.length) {
-                      let span = 1;
-                      while (idx + span < filteredFleet.length && filteredFleet[idx + span].tip === filteredFleet[idx].tip) {
-                        span++;
-                      }
-                      rowSpans.push(span);
-                      for (let s = 1; s < span; s++) {
-                        rowSpans.push(0);
-                      }
-                      idx += span;
-                    }
+            <div className={`transition-all duration-500 ${!hasInitialLiveSync || (isSyncing && filteredFleet.length === 0) ? 'filter blur-sm select-none pointer-events-none opacity-75' : ''}`}>
+              <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mb-6 relative">
+                 <div className="hidden sm:block sm:w-1/4"></div>
+                 <h2 className="text-center text-lg sm:text-2xl font-black text-gray-800 uppercase tracking-tight flex-grow">ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU</h2>
+                 <div className="w-full sm:w-1/4 text-center sm:text-right text-red-600 font-black text-xl">
+                    {new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                 </div>
+              </div>
 
-                    return filteredFleet.map((a, i) => {
+              <div className="overflow-x-auto w-full">
+                <table id="inventory-table" className="min-w-[1200px] lg:w-full border-collapse border-[1.5px] border-black text-[12px] table-auto">
+                  <thead>
+                    <tr className="bg-[#d9d9d9]">
+                      <th className="border border-black px-2 py-3 text-center font-black w-14">SIRA NO</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-32">HAVA ARACI TİPİ</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-24">ÇAĞRI KODU</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-36">KUYRUK NUMARASI</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-44 min-w-[170px]">KONUM</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-24">DURUM</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-36">DURUM AYRINTISI</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-24">FAYDALI SAAT</th>
+                      <th className="border border-black px-3 py-3 text-center font-black w-24">GÖVDE SAATİ</th>
+                      <th className="border border-black px-3 py-3 text-left font-black w-[400px] min-w-[340px]">AÇIKLAMA</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white">
+                    {filteredFleet.length === 0 && !hasInitialLiveSync ? (
+                      Array.from({ length: 12 }).map((_, skIdx) => (
+                        <tr key={`skeleton-${skIdx}`} className="bg-white">
+                          <td className="border border-black px-2 py-3 text-center font-black text-gray-300">{skIdx + 1}</td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-gray-200 rounded w-20 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-gray-200 rounded w-16 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-gray-200 rounded w-24 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-gray-200 rounded w-28 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3 bg-gray-50"><div className="h-3.5 bg-gray-200 rounded w-16 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-gray-200 rounded w-20 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-blue-100 rounded w-12 mx-auto" /></td>
+                          <td className="border border-black px-3 py-3"><div className="h-3.5 bg-orange-100 rounded w-14 mx-auto" /></td>
+                          <td className="border border-black px-4 py-3"><div className="h-3.5 bg-gray-200 rounded w-3/4" /></td>
+                        </tr>
+                      ))
+                    ) : (() => {
+                      const rowSpans: number[] = [];
+                      let idx = 0;
+                      while (idx < filteredFleet.length) {
+                        let span = 1;
+                        while (idx + span < filteredFleet.length && filteredFleet[idx + span].tip === filteredFleet[idx].tip) {
+                          span++;
+                        }
+                        rowSpans.push(span);
+                        for (let s = 1; s < span; s++) {
+                          rowSpans.push(0);
+                        }
+                        idx += span;
+                      }
+
+                      return filteredFleet.map((a, i) => {
                       const isKazaKirim = a.assignedCode === 'KK' || (a.durumAyrintisi && a.durumAyrintisi.toUpperCase().includes('KAZA KIRIM'));
                       const isAT802InMaintenance = a.tip === 'AT-802' && (() => {
                         const ayrUpper = String(a.durumAyrintisi || '')
@@ -2655,6 +2708,7 @@ const App = () => {
                   </div>
                 </div>
               </div>
+            </div>
             </div>
           </div>
         </div>

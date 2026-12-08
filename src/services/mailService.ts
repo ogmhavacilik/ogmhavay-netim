@@ -82,7 +82,11 @@ export const deleteMailRecipient = async (id: string): Promise<boolean> => {
   }
 };
 
-export const sendManualEmail = async (id: string, customAttachments?: { name: string, data: string, mimeType: string }[]): Promise<boolean> => {
+export const sendManualEmail = async (
+  id: string,
+  customAttachments?: { name: string, data: string, mimeType: string }[],
+  recipientMeta?: { email?: string; name?: string; attachments?: string }
+): Promise<{ success: boolean; message?: string }> => {
   try {
     const response = await fetch(LOG_SCRIPT_URL, {
       method: 'POST',
@@ -91,16 +95,23 @@ export const sendManualEmail = async (id: string, customAttachments?: { name: st
         action: 'sendManualEmail',
         sheetId: MAIL_LOG_SHEET_ID,
         id,
+        email: recipientMeta?.email,
+        name: recipientMeta?.name,
+        attachments: recipientMeta?.attachments,
         customAttachments
       })
     });
     const result = await response.json();
-    if (result.status === 'success') return true;
-    console.error('Send manual email error:', result.error || 'Unknown error');
-    return false;
+    if (result.status === 'success') {
+      const msg = typeof result.data === 'object' ? result.data?.message : result.data;
+      return { success: true, message: msg };
+    }
+    const errMsg = result.error || 'Unknown error';
+    console.error('Send manual email error:', errMsg);
+    return { success: false, message: errMsg };
   } catch (error) {
     console.error('Error sending manual email:', error);
-    return false;
+    return { success: false, message: 'Bağlantı hatası' };
   }
 };
 
