@@ -1036,11 +1036,31 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
 
                             let isPlannedStart = false;
                             let isPlannedEnd = false;
+                            let isPlannedContinuesPrev = false;
+                            let isPlannedContinuesNext = false;
+                            let isPlannedDotCell = false;
                             let plannedSpanCols = 0;
 
                             if (activePlanned) {
                               isPlannedStart = !prevKey || !(prevKey >= activePlanned.startDate && prevKey <= activePlanned.endDate);
                               isPlannedEnd = !nextKey || !(nextKey >= activePlanned.startDate && nextKey <= activePlanned.endDate);
+                              isPlannedContinuesPrev = !prevKey && dateStrKey > activePlanned.startDate;
+                              isPlannedContinuesNext = !nextKey && dateStrKey < activePlanned.endDate;
+
+                              const firstVisibleKey = visibleDates.length > 0
+                                ? `${visibleDates[0].getFullYear()}-${String(visibleDates[0].getMonth() + 1).padStart(2, '0')}-${String(visibleDates[0].getDate()).padStart(2, '0')}`
+                                : '';
+                              const lastVisibleKey = visibleDates.length > 0
+                                ? `${visibleDates[visibleDates.length - 1].getFullYear()}-${String(visibleDates[visibleDates.length - 1].getMonth() + 1).padStart(2, '0')}-${String(visibleDates[visibleDates.length - 1].getDate()).padStart(2, '0')}`
+                                : '';
+                              const continuesBeforeVisible = Boolean(firstVisibleKey && activePlanned.startDate < firstVisibleKey);
+                              const continuesAfterVisible = Boolean(lastVisibleKey && activePlanned.endDate > lastVisibleKey);
+                              if (continuesBeforeVisible && dIdx <= 1) {
+                                isPlannedDotCell = true;
+                              }
+                              if (continuesAfterVisible && dIdx >= visibleDates.length - 2) {
+                                isPlannedDotCell = true;
+                              }
 
                               if (isPlannedStart) {
                                 let count = 1;
@@ -1281,17 +1301,22 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                 {activePlanned && (
                                   <div
                                     data-planned-overlay="1"
+                                    data-late-start={lateStartRange ? '1' : '0'}
                                     data-planned-id={activePlanned.id || `${activePlanned.startDate}_${activePlanned.endDate}_${activePlanned.maintenanceType || ''}`}
                                     data-planned-label={activePlanned.maintenanceType || 'PLANLI BAKIM'}
                                     data-planned-start={activePlanned.startDate}
                                     data-planned-end={activePlanned.endDate}
                                     className="absolute inset-0 pointer-events-none z-[25]"
                                     style={{
-                                      backgroundColor: lateStartRange ? 'rgba(34, 197, 94, 0.22)' : 'rgba(249, 115, 22, 0.28)',
-                                      borderTop: lateStartRange ? '2.5px solid #16a34a' : '2.5px solid #ea580c',
-                                      borderBottom: lateStartRange ? '2.5px solid #16a34a' : '2.5px solid #ea580c',
-                                      borderLeft: isPlannedStart ? '3px solid #c2410c' : undefined,
-                                      borderRight: isPlannedEnd ? '3px solid #c2410c' : undefined,
+                                      backgroundColor: lateStartRange ? 'rgba(59, 130, 246, 0.25)' : 'rgba(249, 115, 22, 0.28)',
+                                      borderTop: lateStartRange
+                                        ? `2.5px ${isPlannedDotCell ? 'dotted' : 'solid'} #2563eb`
+                                        : `2.5px ${isPlannedDotCell ? 'dotted' : 'solid'} #ea580c`,
+                                      borderBottom: lateStartRange
+                                        ? `2.5px ${isPlannedDotCell ? 'dotted' : 'solid'} #2563eb`
+                                        : `2.5px ${isPlannedDotCell ? 'dotted' : 'solid'} #ea580c`,
+                                      borderLeft: isPlannedStart && !isPlannedContinuesPrev ? '3px solid #c2410c' : undefined,
+                                      borderRight: isPlannedEnd && !isPlannedContinuesNext ? '3px solid #c2410c' : undefined,
                                     }}
                                   >
                                     {isLateStartBadgeStart && lateStartRange && lateStartSpanCols > 0 && (
@@ -1303,7 +1328,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                       >
                                         <span
                                           className="px-1 py-0.2 rounded font-black text-[7.5px] leading-tight uppercase truncate max-w-full shadow-sm border"
-                                          style={{ backgroundColor: 'rgba(22, 163, 74, 0.90)', color: '#ffffff', borderColor: '#14532d' }}
+                                          style={{ backgroundColor: 'rgba(37, 99, 235, 0.92)', color: '#ffffff', borderColor: '#1e40af' }}
                                         >
                                           {lateStartRange.days} GÜN
                                         </span>
@@ -1621,7 +1646,13 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                               ? `${formatDMY(analysis.actualStart)} – ${formatDMY(analysis.actualEnd)} (${analysis.actualDays} Gün${analysis.isOngoing ? ' • Sürüyor' : ''})`
                               : 'Kayıt Yok'}
                           </td>
-                          <td className={`border border-slate-300 px-2.5 py-1.5 font-black whitespace-nowrap ${analysis.startShiftDays !== 0 && analysis.actualStart ? 'text-emerald-700 bg-emerald-50/70' : 'text-slate-600'}`}>
+                          <td className={`border border-slate-300 px-2.5 py-1.5 font-black whitespace-nowrap ${
+                            !analysis.actualStart || analysis.startShiftDays === 0
+                              ? 'text-slate-600'
+                              : analysis.startShiftDays > 0
+                                ? 'text-blue-700 bg-blue-50/70'
+                                : 'text-emerald-700 bg-emerald-50/70'
+                          }`}>
                             {sapmaGunStr}
                           </td>
                           <td className={`border border-slate-300 px-2.5 py-1.5 font-black ${
@@ -1908,9 +1939,27 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                       </div>
                     </div>
 
-                    <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3.5">
-                      <div className="text-[10px] font-black text-emerald-800 uppercase tracking-wider">SAPMA GÜN (BAŞLANGIÇ SAPMASI)</div>
-                      <div className="font-black text-emerald-900 text-base mt-1">
+                    <div className={`border rounded-xl p-3.5 ${
+                      !a.actualStart || a.startShiftDays === 0
+                        ? 'bg-slate-50 border-slate-200'
+                        : a.startShiftDays > 0
+                          ? 'bg-blue-50 border-blue-300'
+                          : 'bg-emerald-50 border-emerald-300'
+                    }`}>
+                      <div className={`text-[10px] font-black uppercase tracking-wider ${
+                        !a.actualStart || a.startShiftDays === 0
+                          ? 'text-slate-700'
+                          : a.startShiftDays > 0
+                            ? 'text-blue-800'
+                            : 'text-emerald-800'
+                      }`}>SAPMA GÜN (BAŞLANGIÇ SAPMASI)</div>
+                      <div className={`font-black text-base mt-1 ${
+                        !a.actualStart || a.startShiftDays === 0
+                          ? 'text-slate-900'
+                          : a.startShiftDays > 0
+                            ? 'text-blue-900'
+                            : 'text-emerald-900'
+                      }`}>
                         {!a.actualStart
                           ? '—'
                           : a.startShiftDays === 0
@@ -1918,7 +1967,9 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                             : `${Math.abs(a.startShiftDays)} Gün (${a.startShiftDays < 0 ? 'Erken Başladı' : 'Geç Başladı'})`}
                       </div>
                       {a.actualStart && (
-                        <div className="text-emerald-700 text-[11px] font-bold mt-0.5">
+                        <div className={`text-[11px] font-bold mt-0.5 ${
+                          a.startShiftDays > 0 ? 'text-blue-700' : a.startShiftDays < 0 ? 'text-emerald-700' : 'text-slate-600'
+                        }`}>
                           Planlı: {formatDMY(a.plannedStart)} → Gerçek: {formatDMY(a.actualStart)}
                         </div>
                       )}
@@ -2028,7 +2079,11 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                       Gerçek: {formatDMY(tooltip.deviationAnalysis.actualStart)} – {formatDMY(tooltip.deviationAnalysis.actualEnd || '')} ({tooltip.deviationAnalysis.actualDays} Gün)
                     </div>
                     <div className="pt-1 border-t border-orange-500/30 flex flex-col gap-0.5">
-                      <div className="text-emerald-300 font-black">
+                      <div className={`font-black ${
+                        tooltip.deviationAnalysis.startShiftDays > 0
+                          ? 'text-blue-300'
+                          : 'text-emerald-300'
+                      }`}>
                         SAPMA GÜN: {tooltip.deviationAnalysis.startShiftDays === 0
                           ? '0 Gün (Zamanında)'
                           : `${Math.abs(tooltip.deviationAnalysis.startShiftDays)} Gün (${tooltip.deviationAnalysis.startShiftDays < 0 ? 'Erken Başlangıç' : 'Geç Başlangıç'})`}

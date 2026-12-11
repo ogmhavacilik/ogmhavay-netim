@@ -466,6 +466,29 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
             clonedDateTds[runEnd].style.borderRight = '1px dashed #ea580c';
           }
 
+          // Diğer aya devam eden kenarlarda üst ve alt turuncu çizgi "..." (noktalı) görünsün
+          const edgeDotCount = spanCols >= 5 ? 3 : Math.min(spanCols, 2);
+          if (continuesFromPrevMonth) {
+            for (let k = runStart; k < Math.min(runEnd + 1, runStart + edgeDotCount); k++) {
+              const ov = clonedDateTds[k].querySelector('[data-planned-overlay="1"]') as HTMLElement | null;
+              if (ov) {
+                const lineColor = ov.getAttribute('data-late-start') === '1' ? '#2563eb' : '#ea580c';
+                ov.style.borderTop = `3px dotted ${lineColor}`;
+                ov.style.borderBottom = `3px dotted ${lineColor}`;
+              }
+            }
+          }
+          if (continuesToNextMonth) {
+            for (let k = Math.max(runStart, runEnd - edgeDotCount + 1); k <= runEnd; k++) {
+              const ov = clonedDateTds[k].querySelector('[data-planned-overlay="1"]') as HTMLElement | null;
+              if (ov) {
+                const lineColor = ov.getAttribute('data-late-start') === '1' ? '#2563eb' : '#ea580c';
+                ov.style.borderTop = `3px dotted ${lineColor}`;
+                ov.style.borderBottom = `3px dotted ${lineColor}`;
+              }
+            }
+          }
+
           // Mevcut planlı bakım rozetlerini temizle ve bu ayın şeridine göre yeniden yerleştir
           for (let k = runStart; k <= runEnd; k++) {
             const ov = clonedDateTds[k].querySelector('[data-planned-overlay="1"]');
@@ -987,8 +1010,10 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         table.chunk-planned-notes-table .text-slate-500 { color: #64748b !important; }
         table.chunk-planned-notes-table .text-orange-900 { color: #7c2d12 !important; }
         table.chunk-planned-notes-table .text-emerald-700 { color: #047857 !important; }
+        table.chunk-planned-notes-table .text-blue-700 { color: #1d4ed8 !important; }
         table.chunk-planned-notes-table .text-red-700 { color: #b91c1c !important; }
         table.chunk-planned-notes-table .bg-emerald-50\\/70 { background-color: #ecfdf5 !important; }
+        table.chunk-planned-notes-table .bg-blue-50\\/70 { background-color: #eff6ff !important; }
         table.chunk-planned-notes-table .bg-red-50\\/70 { background-color: #fef2f2 !important; }
         /* Alt Notlar, Lejant ve Planlı Bakım Tablosu */
         .print-notes-block {
