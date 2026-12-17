@@ -235,13 +235,14 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     switch (code) {
       case 'F': return { label: 'FAAL', bg: '#DCFCE7', fg: '#166534', border: '#86EFAC' };
       case 'FY': return { label: 'FAAL (FIREBOSS GÖREVİ YAPAMAZ)', bg: '#DCFCE7', fg: '#991B1B', border: '#FCA5A5' };
-      case 'A': return { label: 'ARIZA', bg: '#FF0000', fg: '#FFFFFF', border: '#DC2626' };
+      case 'KK': return { label: 'KAZA KIRIM', bg: '#7F0000', fg: '#FFFFFF', border: '#450A0A' };
+      case 'A': return { label: 'ARIZA', bg: '#CC0000', fg: '#FFFFFF', border: '#991B1B' };
       case 'B': return { label: 'BAKIM', bg: '#FFFF00', fg: '#000000', border: '#EAB308' };
       case 'BB': return { label: 'BAKIM BEKLER', bg: '#FFFF00', fg: '#000000', border: '#EAB308' };
       case 'KM': return { label: 'KABUL MUAYENESİ', bg: '#FFFF00', fg: '#000000', border: '#EAB308' };
       case 'TBU': return { label: 'TEKNİK BÜLTEN UYGULAMASI', bg: '#FFFF00', fg: '#000000', border: '#EAB308' };
-      case 'PB': return { label: 'PARÇA BEKLER', bg: '#FF0000', fg: '#FFFFFF', border: '#DC2626' };
-      case 'KK': return { label: 'KAZA KIRIM', bg: '#FF0000', fg: '#FFFFFF', border: '#DC2626' };
+      case 'PB': return { label: 'PARÇA BEKLER', bg: '#EF4444', fg: '#FFFFFF', border: '#DC2626' };
+      case 'ÖB': return { label: 'ÖZEL ALET BEKLER', bg: '#FCA5A5', fg: '#7F1D1D', border: '#F87171' };
       case 'X': return { label: 'OLMADIĞI GÜNLER', bg: '#7030A0', fg: '#FFFFFF', border: '#A855F7' };
       case 'TB': return { label: 'TECRÜBE BEKLER', bg: '#40E0D0', fg: '#000000', border: '#2DD4BF' };
       case 'K': return { label: 'KARMA GÜN (SAATLİK DEĞİŞİKLİK)', bg: '#F97316', fg: '#FFFFFF', border: '#FB923C' };
@@ -275,7 +276,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     const meta = getStatusMeta(isKarma ? 'K' : status);
 
     let exemptionNote: string | undefined = undefined;
-    if (['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'KK', 'TB'].includes(status)) {
+    if (['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'ÖB', 'KK', 'TB'].includes(status)) {
       const streakLen = getStreakLengthAt(act, dateStrKey, date);
       if (streakLen <= 3) {
         exemptionNote = `3 Güne Kadar Muaf (${streakLen}. gün - Faaliyet Oranına Gayrı Faal Olarak Yazılmaz)`;
@@ -393,7 +394,10 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     if (code === 'K' || isCompletedToday || code === 'FY') return 'bg-white p-0 relative border-black';
     switch (code) {
       case 'B': case 'BB': case 'TBU': case 'KM': return 'bg-[#FFFF00] text-black font-black border-black'; // SARI
-      case 'A': case 'PB': case 'KK': return 'bg-[#FF0000] text-white font-black border-black'; // KIRMIZI
+      case 'KK': return 'bg-[#7F0000] text-white font-black border-black'; // EN KOYU KIRMIZI
+      case 'A': return 'bg-[#CC0000] text-white font-black border-black'; // KIRMIZI
+      case 'PB': return 'bg-[#EF4444] text-white font-black border-black'; // ORTA-AÇIK KIRMIZI
+      case 'ÖB': return 'bg-[#FCA5A5] text-[#7F1D1D] font-black border-black'; // EN AÇIK KIRMIZI
       case 'X': return 'bg-[#7030A0] text-white font-black border-black'; // MOR
       case 'TB': return 'bg-[#40E0D0] text-black font-black border-black'; // TURKUAZ
       case 'F': return 'bg-[#DCFCE7] text-black font-black border-black';
@@ -407,7 +411,10 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     if (code === 'FY') return { background: 'linear-gradient(135deg, #DCFCE7 50%, #FF0000 50%)', padding: 0 };
     switch (code) {
       case 'B': case 'BB': case 'TBU': case 'KM': return { backgroundColor: '#FFFF00', color: '#000000' };
-      case 'A': case 'PB': case 'KK': return { backgroundColor: '#FF0000', color: '#FFFFFF' };
+      case 'KK': return { backgroundColor: '#7F0000', color: '#FFFFFF' };
+      case 'A': return { backgroundColor: '#CC0000', color: '#FFFFFF' };
+      case 'PB': return { backgroundColor: '#EF4444', color: '#FFFFFF' };
+      case 'ÖB': return { backgroundColor: '#FCA5A5', color: '#7F1D1D' };
       case 'X': return { backgroundColor: '#7030A0', color: '#FFFFFF' };
       case 'TB': return { backgroundColor: '#40E0D0', color: '#000000' };
       case 'F': return { backgroundColor: '#DCFCE7', color: '#000000' };
@@ -1003,7 +1010,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                               ...eventsForDay.map(e => e.status)
                             ])).filter(st => st !== '' && st !== undefined);
 
-                            const GAYRI_FAAL_CODES = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'KK', 'X', 'TB'];
+                            const GAYRI_FAAL_CODES = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'ÖB', 'KK', 'X', 'TB'];
                             const FAAL_CODES = ['F', 'FY'];
 
                             const hasGayriFaalCode = allStatusesInDay.some(st => GAYRI_FAAL_CODES.includes(st as string));
@@ -1194,7 +1201,10 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                        let startBg = '#DCFCE7'; // F
                                        if (startStatus === 'X') startBg = '#7030A0';
                                        else if (['B','BB','KM','TBU'].includes(startStatus)) startBg = '#FFFF00';
-                                       else if (['A','PB','KK'].includes(startStatus)) startBg = '#FF0000';
+                                       else if (startStatus === 'KK') startBg = '#7F0000';
+                                       else if (startStatus === 'A') startBg = '#CC0000';
+                                       else if (startStatus === 'PB') startBg = '#EF4444';
+                                       else if (startStatus === 'ÖB') startBg = '#FCA5A5';
                                        else if (startStatus === 'TB') startBg = '#40E0D0';
                                        
                                        return (
@@ -1217,14 +1227,26 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                                        const isOlmadi = otherStatus === 'X';
                                        const isKM = otherStatus === 'KM';
                                        
-                                       let bg = '#FF0000'; // Default Ariza
+                                       let bg = '#CC0000'; // Default Ariza
                                        let fg = '#FFFFFF';
                                        let label = 'A';
 
-                                       if (isMaintenance) {
+                                       if (otherStatus === 'KK') {
+                                         bg = '#7F0000';
+                                         fg = '#FFFFFF';
+                                         label = 'KK';
+                                       } else if (otherStatus === 'PB') {
+                                         bg = '#EF4444';
+                                         fg = '#FFFFFF';
+                                         label = 'PB';
+                                       } else if (otherStatus === 'ÖB') {
+                                         bg = '#FCA5A5';
+                                         fg = '#7F1D1D';
+                                         label = 'ÖB';
+                                       } else if (isMaintenance) {
                                          bg = '#FFFF00';
                                          fg = '#000000';
-                                         label = isKM ? 'KM' : 'B';
+                                         label = isKM ? 'KM' : (otherStatus || 'B');
                                        } else if (isOlmadi) {
                                          bg = '#7030A0';
                                          fg = '#FFFFFF';
@@ -1441,19 +1463,23 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
             </div>
           </div>
 
-          {/* Column 2: Fault/Accident (KIRMIZI) */}
+          {/* Column 2: Fault/Accident (KIRMIZI - KOYUDAN AÇIĞA) */}
           <div className="flex flex-col space-y-3">
             <div className="flex items-center space-x-3 group">
-              <div className="w-10 h-10 bg-[#ff0000] border-2 border-black flex items-center justify-center text-[12px] font-black text-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">A</div>
+              <div className="w-10 h-10 bg-[#7F0000] border-2 border-black flex items-center justify-center text-[10px] font-black text-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">KK</div>
+              <div className="text-[11px] font-black text-slate-700 uppercase">KK: KAZA KIRIM</div>
+            </div>
+            <div className="flex items-center space-x-3 group">
+              <div className="w-10 h-10 bg-[#CC0000] border-2 border-black flex items-center justify-center text-[12px] font-black text-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">A</div>
               <div className="text-[11px] font-black text-slate-700 uppercase">A: ARIZA</div>
             </div>
             <div className="flex items-center space-x-3 group">
-              <div className="w-10 h-10 bg-[#ff0000] border-2 border-black flex items-center justify-center text-[10px] font-black text-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">PB</div>
+              <div className="w-10 h-10 bg-[#EF4444] border-2 border-black flex items-center justify-center text-[10px] font-black text-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">PB</div>
               <div className="text-[11px] font-black text-slate-700 uppercase">PB: PARÇA BEKLER</div>
             </div>
             <div className="flex items-center space-x-3 group">
-              <div className="w-10 h-10 bg-[#ff0000] border-2 border-black flex items-center justify-center text-[10px] font-black text-white shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">KK</div>
-              <div className="text-[11px] font-black text-slate-700 uppercase">KK: KAZA KIRIM</div>
+              <div className="w-10 h-10 bg-[#FCA5A5] border-2 border-black flex items-center justify-center text-[10px] font-black text-[#7F1D1D] shadow-[2px_2px_0px_rgba(0,0,0,1)] group-hover:scale-110 transition-transform">ÖB</div>
+              <div className="text-[11px] font-black text-slate-700 uppercase">ÖB: ÖZEL ALET BEKLER</div>
             </div>
           </div>
 
@@ -1856,7 +1882,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                     <span className="text-[11px] font-black text-slate-600 uppercase tracking-widest">BAKIM</span>
                   </div>
                   <div className="flex items-center">
-                    <div className="w-5 h-5 bg-[#FF0000] border-2 border-red-400 mr-2 rounded-lg"></div>
+                    <div className="w-5 h-5 bg-[#CC0000] border-2 border-red-400 mr-2 rounded-lg"></div>
                     <span className="text-[11px] font-black text-slate-600 uppercase tracking-widest">ARIZA</span>
                   </div>
                 </div>

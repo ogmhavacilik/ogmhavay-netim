@@ -22,7 +22,7 @@ const isBakimAircraft = (ac: Aircraft): boolean => {
   const ayrintiUpper = String(ac.durumAyrintisi || '').toLocaleUpperCase('tr-TR');
   const durumUpper = String(ac.durum || '').toLocaleUpperCase('tr-TR');
   const code = String(ac.assignedCode || '').toUpperCase();
-  if (['A', 'PB', 'KK'].includes(code) || ayrintiUpper.includes('ARIZA') || ayrintiUpper.includes('PARÇA') || ayrintiUpper.includes('PARCA') || ayrintiUpper.includes('KAZA') || tipUpper === 'ARIZA') {
+  if (['A', 'PB', 'ÖB', 'KK'].includes(code) || ayrintiUpper.includes('ARIZA') || ayrintiUpper.includes('PARÇA') || ayrintiUpper.includes('PARCA') || ayrintiUpper.includes('ÖZEL ALET') || ayrintiUpper.includes('OZEL ALET') || ayrintiUpper.includes('KAZA') || tipUpper === 'ARIZA') {
     return false;
   }
   return (

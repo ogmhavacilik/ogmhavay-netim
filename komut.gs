@@ -494,6 +494,7 @@ function doPost(e) {
             durum: String(eRow[7] || "").trim(),
             durumAyrintisi: String(eRow[8] || "").trim(),
             aciklama: String(eRow[9] || "").trim(),
+            bakimTuru: String(eRow[10] || "").trim(),
           });
         }
       }
@@ -2113,14 +2114,17 @@ function analyzeStatusGS(item) {
     var n = normalizeTurkish(t);
 
     // Exact Code Match (Highest Priority)
-    var exactCodes = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'KK', 'X', 'TB'];
-    if (exactCodes.indexOf(t) !== -1) return t;
+    var exactCodes = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'ÖB', 'OB', 'KK', 'X', 'TB'];
+    if (exactCodes.indexOf(t) !== -1) return t === 'OB' ? 'ÖB' : t;
 
     // Keyword Match - Use Normalized version 'n' for better matching
-    if (n.indexOf('TEKNIK BULTEN') !== -1 || n.indexOf('TBU') !== -1) return 'TBU';
+    // BAKIM prefix check runs before TEKNİK BÜLTEN / TEST so "BAKIM ( ... )" is always classified as 'B'
     if (n.indexOf('BAKIM BEKLER') !== -1 || n === 'BB') return 'BB';
+    if (n.indexOf('BAKIM') === 0) return 'B';
+    if (n.indexOf('TEKNIK BULTEN') !== -1 || n.indexOf('TBU') !== -1) return 'TBU';
     if (n.indexOf('BAKIM') !== -1) return 'B';
     if (n.indexOf('PARCA BEKLER') !== -1 || n === 'PB') return 'PB';
+    if (n.indexOf('OZEL ALET') !== -1 || n === 'OB') return 'ÖB';
     if (n.indexOf('TECRUBE BEKLER') !== -1 || n === 'TB' || n.indexOf('TECRUBE') !== -1 || n.indexOf('TEST') !== -1) return 'TB';
     if (n.indexOf('KABUL MUAYENE') !== -1 || n === 'KM') return 'KM';
     if (n.indexOf('KAZA KIRIM') !== -1 || n === 'KK') return 'KK';
@@ -2149,8 +2153,10 @@ function saveLogsToSheets(ss, fleetData, customDateStr) {
   var envLogSheet = findSheet(ss, "Envanter Log");
   if (!envLogSheet) {
     envLogSheet = ss.insertSheet("Envanter Log");
-    envLogSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama"]);
-    envLogSheet.getRange("A1:J1").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
+    envLogSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"]);
+    envLogSheet.getRange("A1:K1").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
+  } else if (!String(envLogSheet.getRange(1, 11).getValue() || "").trim()) {
+    envLogSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
   }
 
   var faalLogSheet = findSheet(ss, "Faaliyet Log");
@@ -2205,17 +2211,24 @@ function saveLogsToSheets(ss, fleetData, customDateStr) {
       faydaliVal = parseFloat(faydaliVal.replace(/\./g, "").replace(',', '.')) || 0;
     }
 
+    var newBakimTuru = aircraft.bakimTuru !== undefined && aircraft.bakimTuru !== null ? String(aircraft.bakimTuru).trim() : "";
+    if (!newBakimTuru && aircraft.durumAyrintisi) {
+      var bMatchGS = String(aircraft.durumAyrintisi).trim().match(/^BAKIM\s*\((.+)\)$/i);
+      if (bMatchGS && bMatchGS[1]) newBakimTuru = bMatchGS[1].trim();
+    }
+
     if (!envEntry) {
-      envLogSheet.getRange(nextEnvRow, 1, 1, 10).setValues([[
+      envLogSheet.getRange(nextEnvRow, 1, 1, 11).setValues([[
         logId, tarihStr, kNo, aircraft.tip || "", "", 
         faydaliVal, aircraft.konum || "", aircraft.durum || "", 
-        aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : ""
+        aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : "",
+        newBakimTuru
       ]]);
       setLogTimeValueGS(envLogSheet, nextEnvRow, 5, aircraft.govdeUcusSaati, aircraft.tip);
       envLogSheet.getRange(nextEnvRow, 6).setNumberFormat("0.0#");
       
       // Update map to avoid duplicates if same tail processed twice (unlikely but safe)
-      envIdMap[logId] = { row: nextEnvRow, data: [logId, tarihStr, kNo, aircraft.tip, aircraft.govdeUcusSaati, faydaliVal, aircraft.konum || "", aircraft.durum || "", aircraft.durumAyrintisi || "", aircraft.aciklama] };
+      envIdMap[logId] = { row: nextEnvRow, data: [logId, tarihStr, kNo, aircraft.tip, aircraft.govdeUcusSaati, faydaliVal, aircraft.konum || "", aircraft.durum || "", aircraft.durumAyrintisi || "", aircraft.aciklama, newBakimTuru] };
       nextEnvRow++;
     } else {
       // Surgical Update - Only if changed
@@ -2229,12 +2242,14 @@ function saveLogsToSheets(ss, fleetData, customDateStr) {
       var newKonum = String(aircraft.konum || "").trim().toUpperCase();
       var oldAciklama = String(oldRow[9] || "").trim();
       var newAciklama = String(aircraft.aciklama || "").trim();
+      var oldBakimTuru = String(oldRow[10] || "").trim();
       
-      if (Math.abs(oldFaydali - faydaliVal) > 0.001 || oldDurum !== newDurum || oldAyrinti !== newAyrinti || oldKonum !== newKonum || oldAciklama !== newAciklama) {
+      if (Math.abs(oldFaydali - faydaliVal) > 0.001 || oldDurum !== newDurum || oldAyrinti !== newAyrinti || oldKonum !== newKonum || oldAciklama !== newAciklama || oldBakimTuru !== newBakimTuru) {
         envLogSheet.getRange(envEntry.row, 1, 1, 4).setValues([[logId, tarihStr, kNo, aircraft.tip || ""]]);
-        envLogSheet.getRange(envEntry.row, 6, 1, 5).setValues([[
+        envLogSheet.getRange(envEntry.row, 6, 1, 6).setValues([[
           faydaliVal, aircraft.konum || "", aircraft.durum || "", 
-          aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : ""
+          aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : "",
+          newBakimTuru
         ]]);
         setLogTimeValueGS(envLogSheet, envEntry.row, 5, aircraft.govdeUcusSaati, aircraft.tip);
         envLogSheet.getRange(envEntry.row, 6).setNumberFormat("0.0#");
@@ -2878,7 +2893,7 @@ function generateFormattedFaaliyetExcel(ssId) {
     header2.push("Bakım", "Arıza", "Olmadığı", "", "", "");
     tempSheet.getRange(2, 1, 1, header2.length).setValues([header2]);
     tempSheet.getRange(2, statsStartCol).setBackground("#ffff00").setFontWeight("bold").setHorizontalAlignment("center");
-    tempSheet.getRange(2, statsStartCol + 1).setBackground("#ff0000").setFontColor("white").setFontWeight("bold").setHorizontalAlignment("center");
+    tempSheet.getRange(2, statsStartCol + 1).setBackground("#cc0000").setFontColor("white").setFontWeight("bold").setHorizontalAlignment("center");
     tempSheet.getRange(2, statsStartCol + 2).setBackground("#7030a0").setFontColor("white").setFontWeight("bold").setHorizontalAlignment("center");
 
     // Body
@@ -2892,8 +2907,8 @@ function generateFormattedFaaliyetExcel(ssId) {
       dates.forEach(function(d) {
         var code = grid[k][d] || "";
         rowData.push(code === "F" ? "" : code);
-        if (['B', 'BB', 'KM'].includes(code)) bakim++;
-        else if (['A', 'PB', 'KK'].includes(code)) ariza++;
+        if (['B', 'BB', 'TBU', 'KM'].includes(code)) bakim++;
+        else if (['A', 'PB', 'ÖB', 'KK'].includes(code)) ariza++;
         else if (code === 'X') olmadi++;
         else if (code === 'F') faal++;
       });
@@ -2914,8 +2929,12 @@ function generateFormattedFaaliyetExcel(ssId) {
       for (var c = 0; c < dates.length; c++) {
         var cell = tempSheet.getRange(currentRow, dateStartCol + c);
         var val = cell.getValue();
-        if (['B', 'BB', 'KM'].includes(val)) cell.setBackground("#ffff00").setFontColor("black");
-        else if (['A', 'PB', 'KK'].includes(val)) cell.setBackground("#ff0000").setFontColor("white");
+        if (['B', 'BB', 'TBU', 'KM'].includes(val)) cell.setBackground("#ffff00").setFontColor("black");
+        else if (val === 'KK') cell.setBackground("#7f0000").setFontColor("white");
+        else if (val === 'A') cell.setBackground("#cc0000").setFontColor("white");
+        else if (val === 'PB') cell.setBackground("#ef4444").setFontColor("white");
+        else if (val === 'ÖB') cell.setBackground("#fca5a5").setFontColor("#7f1d1d");
+        else if (val === 'TB') cell.setBackground("#40e0d0").setFontColor("black");
         else if (val === 'X') cell.setBackground("#7030a0").setFontColor("white");
       }
       
@@ -2932,14 +2951,19 @@ function generateFormattedFaaliyetExcel(ssId) {
     
     tempSheet.getRange(legendRow, 1).setValue("KISALTMALAR").setFontWeight("bold");
     var legendData = [
-      ["B: BAKIM", "ARI: ARIZA", "X: OLMADIĞI GÜNLER"],
-      ["BB: BAKIM BEKLER", "PB: PARÇA BEKLER", ""],
-      ["KM: KABUL MUAYENESİ", "KK: KAZA KIRIM", ""]
+      ["B: BAKIM", "KK: KAZA KIRIM", "X: OLMADIĞI GÜNLER"],
+      ["BB: BAKIM BEKLER", "A: ARIZA", "TB: TECRÜBE BEKLER"],
+      ["KM: KABUL MUAYENESİ", "PB: PARÇA BEKLER", ""],
+      ["TBU: TEKNİK BÜLTEN UYGULAMASI", "ÖB: ÖZEL ALET BEKLER", ""]
     ];
-    tempSheet.getRange(legendRow + 1, 1, 3, 3).setValues(legendData);
-    tempSheet.getRange(legendRow + 1, 1, 3, 1).setBackground("#ffff00");
-    tempSheet.getRange(legendRow + 1, 2, 3, 1).setBackground("#ff0000").setFontColor("white");
-    tempSheet.getRange(legendRow + 1, 3, 1, 1).setBackground("#7030a0").setFontColor("white");
+    tempSheet.getRange(legendRow + 1, 1, 4, 3).setValues(legendData);
+    tempSheet.getRange(legendRow + 1, 1, 4, 1).setBackground("#ffff00").setFontColor("black");
+    tempSheet.getRange(legendRow + 1, 2).setBackground("#7f0000").setFontColor("white");
+    tempSheet.getRange(legendRow + 2, 2).setBackground("#cc0000").setFontColor("white");
+    tempSheet.getRange(legendRow + 3, 2).setBackground("#ef4444").setFontColor("white");
+    tempSheet.getRange(legendRow + 4, 2).setBackground("#fca5a5").setFontColor("#7f1d1d");
+    tempSheet.getRange(legendRow + 1, 3).setBackground("#7030a0").setFontColor("white");
+    tempSheet.getRange(legendRow + 2, 3).setBackground("#40e0d0").setFontColor("black");
 
     tempSheet.autoResizeColumns(1, header1.length);
     SpreadsheetApp.flush();

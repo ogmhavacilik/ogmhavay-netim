@@ -412,6 +412,7 @@ const App = () => {
       konum?: string;
       durum?: string;
       durumAyrintisi?: string;
+      bakimTuru?: string;
       aciklama?: string;
       assignedCode?: string;
       bakim50H?: string;
@@ -496,6 +497,7 @@ const App = () => {
           ...(updates.konum !== undefined ? { konum: updates.konum } : {}),
           ...(updates.durum !== undefined ? { durum: updates.durum } : {}),
           ...(updates.durumAyrintisi !== undefined ? { durumAyrintisi: updates.durumAyrintisi } : {}),
+          ...(updates.bakimTuru !== undefined ? { bakimTuru: updates.bakimTuru } : {}),
           ...(updates.aciklama !== undefined ? { aciklama: updates.aciklama } : {})
         };
       } else {
@@ -509,6 +511,7 @@ const App = () => {
           konum: updates.konum || '',
           durum: updates.durum || 'FAAL',
           durumAyrintisi: updates.durumAyrintisi || '-',
+          bakimTuru: updates.bakimTuru || '',
           aciklama: updates.aciklama || 'GERİYE DÖNÜK GİRİŞ'
         });
       }
@@ -694,9 +697,10 @@ const App = () => {
         <tr><td style="background-color: #FFFF00; color: #000000; border: 1px solid black;">TBU</td><td colspan="4" style="border: 1px solid black;">TEKNİK BÜLTEN UYGULAMASI</td></tr>
         <tr><td style="background-color: #FFFF00; color: #000000; border: 1px solid black;">KM</td><td colspan="4" style="border: 1px solid black;">KABUL MUAYENESİ</td></tr>
         <tr><td style="background-color: #40E0D0; color: #000000; border: 1px solid black;">TB</td><td colspan="4" style="border: 1px solid black;">TECRÜBE BEKLER</td></tr>
-        <tr><td style="background-color: #FF0000; color: #FFFFFF; border: 1px solid black;">A</td><td colspan="4" style="border: 1px solid black;">ARIZA</td></tr>
-        <tr><td style="background-color: #FF0000; color: #FFFFFF; border: 1px solid black;">PB</td><td colspan="4" style="border: 1px solid black;">PARÇA BEKLER</td></tr>
-        <tr><td style="background-color: #FF0000; color: #FFFFFF; border: 1px solid black;">KK</td><td colspan="4" style="border: 1px solid black;">KAZA KIRIM</td></tr>
+        <tr><td style="background-color: #7F0000; color: #FFFFFF; border: 1px solid black;">KK</td><td colspan="4" style="border: 1px solid black;">KAZA KIRIM</td></tr>
+        <tr><td style="background-color: #CC0000; color: #FFFFFF; border: 1px solid black;">A</td><td colspan="4" style="border: 1px solid black;">ARIZA</td></tr>
+        <tr><td style="background-color: #EF4444; color: #FFFFFF; border: 1px solid black;">PB</td><td colspan="4" style="border: 1px solid black;">PARÇA BEKLER</td></tr>
+        <tr><td style="background-color: #FCA5A5; color: #7F1D1D; border: 1px solid black;">ÖB</td><td colspan="4" style="border: 1px solid black;">ÖZEL ALET BEKLER</td></tr>
         <tr><td style="background-color: #7030A0; color: #FFFFFF; border: 1px solid black;">X</td><td colspan="4" style="border: 1px solid black;">OLMADIĞI GÜNLER</td></tr>
         <tr><td style="background-color: #FFFFFF; color: #f97316; font-weight: bold; font-size: 16px; border: 1px solid black;">*</td><td colspan="4" style="border: 1px solid black;">KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)</td></tr>
         <tr><td style="background-color: #FFEDD5; color: #9A3412; font-weight: bold; border: 1px solid black;">PLANLI</td><td colspan="4" style="border: 1px solid black;">ŞEFFAF TURUNCU: PLANLI BAKIM DÖNEMİ</td></tr>
@@ -969,17 +973,22 @@ const App = () => {
 
     // Log to central log if requested - Batching all aircraft in one request
     if (shouldLog && LOG_SCRIPT_URL && incomingData.length > 0) {
-      const fleetToLog = incomingData.map(incoming => ({
-        kuyrukNo: incoming.kuyrukNo,
-        tip: incoming.tip || platform,
-        govdeUcusSaati: incoming.govdeUcusSaati || 0,
-        faydaliSaat: incoming.faydaliSaat || 0,
-        konum: incoming.konum || 'ANKARA',
-        durum: incoming.durum || Status.FAAL,
-        durumAyrintisi: incoming.durumAyrintisi || '-',
-        aciklama: incoming.aciklama || '',
-        analizKodu: incoming.assignedCode || 'F'
-      }));
+      const fleetToLog = incomingData.map(incoming => {
+        const ayr = incoming.durumAyrintisi || '-';
+        const bMatch = String(ayr).match(/^BAKIM\s*\((.+)\)$/i);
+        return {
+          kuyrukNo: incoming.kuyrukNo,
+          tip: incoming.tip || platform,
+          govdeUcusSaati: incoming.govdeUcusSaati || 0,
+          faydaliSaat: incoming.faydaliSaat || 0,
+          konum: incoming.konum || 'ANKARA',
+          durum: incoming.durum || Status.FAAL,
+          durumAyrintisi: ayr,
+          bakimTuru: bMatch ? bMatch[1].trim() : ((incoming as any).bakimTuru || ''),
+          aciklama: incoming.aciklama || '',
+          analizKodu: incoming.assignedCode || 'F'
+        };
+      });
 
       proxyFetch(LOG_SCRIPT_URL, {
         action: 'logAllAircraftActivity',
@@ -1117,14 +1126,27 @@ const App = () => {
           }
         }
 
+        const rawAyr = String(logEntry.durumAyrintisi || logEntry['Durum Ayrıntısı'] || '').trim();
+        const rawBakimTuru = String(logEntry.bakimTuru || logEntry['Bakım Türü'] || '').trim();
+        const formattedAyr = (rawAyr.toUpperCase() === 'BAKIM' && rawBakimTuru)
+          ? `BAKIM ( ${rawBakimTuru} )`
+          : logEntry.durumAyrintisi;
+
         if (dayNum !== -1 && yearNum > 0) {
           return {
             ...logEntry,
+            ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
+            ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
             kuyrukNo: kuyrukNo,
             tarih: `${yearNum}-${String(monthNum + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`
           };
         }
-        return { ...logEntry, kuyrukNo: kuyrukNo };
+        return {
+          ...logEntry,
+          ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
+          ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
+          kuyrukNo: kuyrukNo
+        };
       }));
 
       console.log(`Processing ${logData.length} daily logs and ${intraDayData.length} intra-day logs`);
@@ -1258,16 +1280,25 @@ const App = () => {
               if (dateStrKey > todayStr) return;
               
               // De-duplicate normalizedEnvanterLog (use latest record for same date/tail)
+              const rawAyr = String(logEntry.durumAyrintisi || logEntry['Durum Ayrıntısı'] || '').trim();
+              const rawBakimTuru = String(logEntry.bakimTuru || logEntry['Bakım Türü'] || '').trim();
+              const formattedAyr = (rawAyr.toUpperCase() === 'BAKIM' && rawBakimTuru)
+                ? `BAKIM ( ${rawBakimTuru} )`
+                : logEntry.durumAyrintisi;
               const existingIdx = normalizedEnvanterLog.findIndex(e => e.kuyrukNo === kuyrukNo && e.tarih === dateStrKey);
               if (existingIdx !== -1) {
                 normalizedEnvanterLog[existingIdx] = {
                   ...logEntry,
+                  ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
+                  ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
                   kuyrukNo: kuyrukNo,
                   tarih: dateStrKey
                 };
               } else {
                 normalizedEnvanterLog.push({
                   ...logEntry,
+                  ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
+                  ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
                   kuyrukNo: kuyrukNo,
                   tarih: dateStrKey
                 });
@@ -1452,15 +1483,16 @@ const App = () => {
               const description = String(log.description || log.aciklama || log.Açıklama || '').trim();
 
               let code = 'B';
-              if (statusRaw.includes('TEKNİK BÜLTEN') || statusRaw.includes('TBU')) code = 'TBU';
-              else if (statusRaw.includes('BAKIM') && statusRaw.includes('BEKLER')) code = 'BB';
-              else if (statusRaw.includes('BAKIM')) code = 'B';
-              else if (statusRaw.includes('PARÇA')) code = 'PB';
-              else if (statusRaw.includes('KABUL')) code = 'KM';
-              else if (statusRaw.includes('KAZA')) code = 'KK';
-              else if (statusRaw.includes('OLMADIĞI')) code = 'X';
-              else if (statusRaw.includes('TECRÜBE')) code = 'TB';
-              else if (statusRaw.includes('ARIZA') || statusRaw.includes('OVERSPEED') || statusRaw.includes('NG')) code = 'A';
+              if (statusRaw.startsWith('BAKIM BEKLER') || statusRaw === 'BB') code = 'BB';
+              else if (statusRaw.startsWith('BAKIM') || statusRaw === 'B') code = 'B';
+              else if (statusRaw.includes('TEKNİK BÜLTEN') || statusRaw.includes('TBU')) code = 'TBU';
+              else if (statusRaw.includes('ÖZEL ALET') || statusRaw.includes('OZEL ALET') || statusRaw === 'ÖB' || statusRaw === 'OB') code = 'ÖB';
+              else if (statusRaw.includes('PARÇA') || statusRaw === 'PB') code = 'PB';
+              else if (statusRaw.includes('KABUL') || statusRaw === 'KM') code = 'KM';
+              else if (statusRaw.includes('KAZA') || statusRaw === 'KK') code = 'KK';
+              else if (statusRaw.includes('OLMADIĞI') || statusRaw === 'X') code = 'X';
+              else if (statusRaw.includes('TECRÜBE') || statusRaw === 'TB') code = 'TB';
+              else if (statusRaw.includes('ARIZA') || statusRaw.includes('OVERSPEED') || statusRaw.includes('NG') || statusRaw === 'A') code = 'A';
               else if (statusRaw === 'F' || statusRaw === 'FAAL') code = 'F';
               else if (statusRaw === 'FY') code = 'FY';
               else if (statusRaw.length > 0) code = statusRaw.substring(0, 3).trim();
@@ -1689,17 +1721,21 @@ const App = () => {
             await proxyFetch(LOG_SCRIPT_URL, {
               action: 'logAllAircraftActivity',
               sheetId: MAIL_LOG_SHEET_ID,
-              fleetData: fetchedFleet.map(a => ({
-                kuyrukNo: a.kuyrukNo,
-                tip: a.tip || '',
-                govdeUcusSaati: a.govdeUcusSaati,
-                faydaliSaat: a.faydaliSaat,
-                konum: a.konum,
-                durum: a.durum,
-                durumAyrintisi: a.durumAyrintisi,
-                aciklama: a.aciklama,
-                analizKodu: a.assignedCode
-              }))
+              fleetData: fetchedFleet.map(a => {
+                const bMatch = String(a.durumAyrintisi || '').match(/^BAKIM\s*\((.+)\)$/i);
+                return {
+                  kuyrukNo: a.kuyrukNo,
+                  tip: a.tip || '',
+                  govdeUcusSaati: a.govdeUcusSaati,
+                  faydaliSaat: a.faydaliSaat,
+                  konum: a.konum,
+                  durum: a.durum,
+                  durumAyrintisi: a.durumAyrintisi,
+                  bakimTuru: bMatch ? bMatch[1].trim() : ((a as any).bakimTuru || ''),
+                  aciklama: a.aciklama,
+                  analizKodu: a.assignedCode
+                };
+              })
             });
             lastSyncSignatureRef.current = currentSignature;
             setSyncStatus('updated');
@@ -1888,7 +1924,8 @@ const App = () => {
             konum: 'G2:G10000',
             durum: 'H2:H10000',
             durumAyrintisi: 'I2:I10000',
-            aciklama: 'J2:J10000'
+            aciklama: 'J2:J10000',
+            bakimTuru: 'K2:K10000'
           }
         });
         
@@ -1920,13 +1957,18 @@ const App = () => {
 
           const baseAc = fleet.find(f => f.kuyrukNo === (row.kuyrukNo || ''));
           const cfg = SHEET_CONFIGS.find(c => c.aircraftType === rowTip);
+          const rawAyr = String(row.durumAyrintisi || '').trim();
+          const rawBakimTuru = String(row.bakimTuru || '').trim();
+          const effectiveAyr = (rawAyr.toUpperCase() === 'BAKIM' && rawBakimTuru)
+            ? `BAKIM ( ${rawBakimTuru} )`
+            : rawAyr;
 
           return {
             kuyrukNo: row.kuyrukNo || '',
             cagriKodu: getCallSignByTail(row.kuyrukNo || ''),
             tip: rowTip,
             durum: row.durum || '',
-            durumAyrintisi: row.durumAyrintisi || '',
+            durumAyrintisi: effectiveAyr,
             konum: row.konum || '',
             faydaliSaat: parseSingleCellToHour(row.faydaliSaat, rowTip) || 0,
             aciklama: row.aciklama || '',
@@ -2880,6 +2922,7 @@ const App = () => {
                   <option value="KM" className="bg-emerald-950">KABUL MUAYENESİ</option>
                   <option value="TB" className="bg-emerald-950">TECRÜBE BEKLER</option>
                   <option value="PB" className="bg-emerald-950">PARÇA BEKLER</option>
+                  <option value="ÖB" className="bg-emerald-950">ÖZEL ALET BEKLER</option>
                   <option value="KK" className="bg-emerald-950">KAZA KIRIM</option>
                   <option value="X" className="bg-emerald-950">OLMADIĞI GÜNLER</option>
                 </select>

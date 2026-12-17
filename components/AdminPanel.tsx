@@ -460,7 +460,7 @@ const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleCodeChange = (kuyrukNo: string, newCode: string) => {
-    const validCodes: DailyStatusCode[] = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'KK', 'X', 'F', '?'];
+    const validCodes: DailyStatusCode[] = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'ÖB', 'KK', 'X', 'F', '?'];
     if (validCodes.includes(newCode as DailyStatusCode)) {
       setPreviewData(prev => prev.map(a => a.kuyrukNo === kuyrukNo ? { ...a, assignedCode: newCode } : a));
       if (onOverride) onOverride(kuyrukNo, newCode as DailyStatusCode);
@@ -1543,7 +1543,7 @@ const OverrideModal: React.FC<{
              <div>
                 <label className="block text-[10px] font-black text-gray-500 uppercase tracking-[0.3em] mb-4 text-center">KESİN ANALİZ KODUNU SEÇİNİZ</label>
                 <div className="grid grid-cols-4 gap-3">
-                   {['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'KK', 'X', 'F', '?'].map(c => (
+                   {['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'ÖB', 'KK', 'X', 'F', '?'].map(c => (
                      <button 
                        key={c}
                        onClick={() => setCode(c)}

@@ -10,8 +10,9 @@ export const cleanDescription = (text: any): string => {
 
   // Known status codes, short codes, status names, synthetic interpreted labels, and abbreviations that are not raw descriptive notes
   const INVALID_STATUS_DESCS = [
-    'A', 'B', 'F', 'BB', 'PB', 'KK', 'TB', 'TBU', 'KM', 'AA', 'X', 'K', '?', 'GF',
+    'A', 'B', 'F', 'BB', 'PB', 'ÖB', 'OB', 'KK', 'TB', 'TBU', 'KM', 'AA', 'X', 'K', '?', 'GF',
     'FAAL', 'ARIZA', 'BAKIM', 'PARÇA BEKLER', 'PARCA BEKLER',
+    'ÖZEL ALET BEKLER', 'OZEL ALET BEKLER', 'ÖZEL ALET', 'OZEL ALET',
     'KAZA KIRIM', 'KAZA-KIRIM', 'TEKNİK BÜLTEN', 'TEKNIK BULTEN',
     'KABUL MUAYENE', 'KABUL MUAYENESİ', 'KABUL MUAYENESI', 'KABUL MUA.', 'BAKIM BEKLER', 'TECRÜBE UÇUŞU', 'TECRUBE UCUSU',
     'GAYRİ FAAL', 'GAYRI FAAL', 'GAYRI-FAAL', 'GAYRİ-FAAL',

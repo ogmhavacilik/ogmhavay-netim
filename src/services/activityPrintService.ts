@@ -929,6 +929,7 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .text-red-600 { color: #dc2626 !important; }
         .text-red-900 { color: #7f1d1d !important; }
+        .text-\\[\\#7f1d1d\\], .text-\\[\\#7F1D1D\\] { color: #7f1d1d !important; }
         .text-white { color: #ffffff !important; }
         .text-black { color: #000000 !important; }
         .text-gray-900 { color: #111827 !important; }
@@ -941,6 +942,10 @@ export function printActivityGrid(options: PrintActivityOptions = {}) {
         .bg-emerald-700 { background-color: #047857 !important; }
         .bg-\\[\\#ffff00\\], .bg-\\[\\#FFFF00\\] { background-color: #ffff00 !important; }
         .bg-\\[\\#ff0000\\], .bg-\\[\\#FF0000\\] { background-color: #ff0000 !important; }
+        .bg-\\[\\#7f0000\\], .bg-\\[\\#7F0000\\] { background-color: #7f0000 !important; }
+        .bg-\\[\\#cc0000\\], .bg-\\[\\#CC0000\\] { background-color: #cc0000 !important; }
+        .bg-\\[\\#ef4444\\], .bg-\\[\\#EF4444\\] { background-color: #ef4444 !important; }
+        .bg-\\[\\#fca5a5\\], .bg-\\[\\#FCA5A5\\] { background-color: #fca5a5 !important; }
         .bg-\\[\\#7030a0\\], .bg-\\[\\#7030A0\\] { background-color: #7030a0 !important; }
         .bg-\\[\\#40E0D0\\] { background-color: #40E0D0 !important; }
         .bg-\\[\\#DCFCE7\\], .bg-\\[\\#dcfce7\\] { background-color: #dcfce7 !important; }

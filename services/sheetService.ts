@@ -93,6 +93,8 @@ export const analyzeStatus = (item: any): { code: DailyStatusCode, interpretatio
       'KM': { code: 'KM', interpretation: 'KABUL MUAYENESİ' },
       'A': { code: 'A', interpretation: 'ARIZA' },
       'PB': { code: 'PB', interpretation: 'PARÇA BEKLER' },
+      'ÖB': { code: 'ÖB', interpretation: 'ÖZEL ALET BEKLER' },
+      'OB': { code: 'ÖB', interpretation: 'ÖZEL ALET BEKLER' },
       'KK': { code: 'KK', interpretation: 'KAZA KIRIM' },
       'X': { code: 'X', interpretation: 'OLMADIĞI GÜNLER' },
       'TB': { code: 'TB', interpretation: 'TECRÜBE BEKLER' }
@@ -109,9 +111,12 @@ export const analyzeStatus = (item: any): { code: DailyStatusCode, interpretatio
       }
     }
 
+    if (n.startsWith('BAKIM BEKLER')) return { code: 'BB', interpretation: 'BAKIM BEKLER' };
+    if (n.startsWith('BAKIM')) return { code: 'B', interpretation: 'BAKIM' };
     if (n.includes('TEKNIK BULTEN') || n.includes('TBU')) return { code: 'TBU', interpretation: 'TEKNİK BÜLTEN UYGULAMASI' };
     if (n.includes('BAKIM BEKLER') || n === 'BB') return { code: 'BB', interpretation: 'BAKIM BEKLER' };
     if (n.includes('BAKIM')) return { code: 'B', interpretation: 'BAKIM' };
+    if (n.includes('OZEL ALET') || n === 'OB') return { code: 'ÖB', interpretation: 'ÖZEL ALET BEKLER' };
     if (n.includes('PARCA BEKLER') || n === 'PB') return { code: 'PB', interpretation: 'PARÇA BEKLER' };
     if (n.includes('TECRUBE BEKLER') || n === 'TB' || n.includes('TECRUBE') || n.includes('TEST')) return { code: 'TB', interpretation: 'TECRÜBE BEKLER' };
     if (n.includes('KABUL MUAYENE') || n === 'KM') return { code: 'KM', interpretation: 'KABUL MUAYENESİ' };
@@ -637,7 +642,7 @@ export const fetchAircraftDataFromAppsScript = async (url: string, config: Sheet
         cagriKodu: getCallSignByTail(kuyrukNo),
         durum: (analysis.code === 'FY') ? Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ : ((analysis.code === 'F' || analysis.code === 'K') ? Status.FAAL : Status.GAYRI_FAAL),
         durumTipi: (analysis.code === 'B' || analysis.code === 'BB' || analysis.code === 'TBU' || analysis.code === 'KM') ? StatusType.BAKIM : 
-                   (analysis.code === 'A' || analysis.code === 'PB') ? StatusType.ARIZA : StatusType.NONE,
+                   (analysis.code === 'A' || analysis.code === 'PB' || analysis.code === 'ÖB' || analysis.code === 'KK') ? StatusType.ARIZA : StatusType.NONE,
         durumAyrintisi: String(item.durumAyrintisi || '-'),
         konum: String(item.konum || 'ANKARA'),
         faydaliSaat: finalMinHour, 
@@ -953,7 +958,8 @@ export const updatePastEnvanterLog = async (
   konum?: string,
   durum?: string,
   durumAyrintisi?: string,
-  aciklama?: string
+  aciklama?: string,
+  bakimTuru?: string
 ): Promise<{ success: boolean; message: string }> => {
   const cleanUrl = url?.trim();
   if (!cleanUrl || !cleanUrl.includes('script.google.com/macros/')) return { success: false, message: 'Geçersiz URL formatı.' };
@@ -968,7 +974,8 @@ export const updatePastEnvanterLog = async (
       konum,
       durum,
       durumAyrintisi,
-      aciklama
+      aciklama,
+      bakimTuru
     });
     const message = typeof result.data === 'string' ? result.data : (result.data?.message || result.message || result.error);
     return {

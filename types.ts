@@ -88,7 +88,7 @@ export interface Aircraft {
   bakim200H?: string;
 }
 
-export type DailyStatusCode = 'B' | 'BB' | 'TBU' | 'KM' | 'A' | 'PB' | 'KK' | 'X' | 'F' | 'FY' | 'TB' | 'K' | '?' | '';
+export type DailyStatusCode = 'B' | 'BB' | 'TBU' | 'KM' | 'A' | 'PB' | 'ÖB' | 'KK' | 'X' | 'F' | 'FY' | 'TB' | 'K' | '?' | '';
 
 export interface LogEvent {
   hour: number;

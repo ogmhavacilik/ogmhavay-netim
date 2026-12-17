@@ -123,7 +123,7 @@ export const generateLocationStatusExcelHtml = ({
                     const tipU = String(ac.durumTipi || '').toLocaleUpperCase('tr-TR');
                     const ayrU = String(ac.durumAyrintisi || '').toLocaleUpperCase('tr-TR');
                     const code = String(ac.assignedCode || '').toUpperCase();
-                    const isBakim = !isFaal && !(['A', 'PB', 'KK'].includes(code) || ayrU.includes('ARIZA') || ayrU.includes('PARÇA') || ayrU.includes('KAZA') || tipU === 'ARIZA') && (tipU.includes('BAKIM') || ayrU.includes('BAKIM') || ['B', 'BB', 'TBU', 'KM'].includes(code));
+                    const isBakim = !isFaal && !(['A', 'PB', 'ÖB', 'KK'].includes(code) || ayrU.includes('ARIZA') || ayrU.includes('PARÇA') || ayrU.includes('ÖZEL ALET') || ayrU.includes('KAZA') || tipU === 'ARIZA') && (tipU.includes('BAKIM') || ayrU.includes('BAKIM') || ['B', 'BB', 'TBU', 'KM'].includes(code));
                     const subDetail = getSubLocationDetail ? getSubLocationDetail(ac, group.location) : null;
                     const cardBg = isFaal ? '#ffffff' : (isBakim ? '#fff7ed' : '#fef2f2');
                     const cardBorder = isFaal ? '#6ee7b7' : (isBakim ? '#fb923c' : '#fca5a5');
@@ -166,7 +166,7 @@ export const generateLocationStatusExcelHtml = ({
                       const tipU = String(ac.durumTipi || '').toLocaleUpperCase('tr-TR');
                       const ayrU = String(ac.durumAyrintisi || '').toLocaleUpperCase('tr-TR');
                       const code = String(ac.assignedCode || '').toUpperCase();
-                      const isBakim = !isFaal && !(['A', 'PB', 'KK'].includes(code) || ayrU.includes('ARIZA') || ayrU.includes('PARÇA') || ayrU.includes('KAZA') || tipU === 'ARIZA') && (tipU.includes('BAKIM') || ayrU.includes('BAKIM') || ['B', 'BB', 'TBU', 'KM'].includes(code));
+                      const isBakim = !isFaal && !(['A', 'PB', 'ÖB', 'KK'].includes(code) || ayrU.includes('ARIZA') || ayrU.includes('PARÇA') || ayrU.includes('ÖZEL ALET') || ayrU.includes('KAZA') || tipU === 'ARIZA') && (tipU.includes('BAKIM') || ayrU.includes('BAKIM') || ['B', 'BB', 'TBU', 'KM'].includes(code));
                       const subDetail = getSubLocationDetail ? getSubLocationDetail(ac, group.location) : null;
                       const cardBg = isFaal ? '#ffffff' : (isBakim ? '#fff7ed' : '#fef2f2');
                       const cardBorder = isFaal ? '#6ee7b7' : (isBakim ? '#fb923c' : '#fca5a5');

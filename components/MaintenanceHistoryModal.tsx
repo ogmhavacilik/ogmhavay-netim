@@ -42,6 +42,7 @@ const getCodeLabel = (code: string) => {
   switch (c) {
     case 'A': return 'A - ARIZA';
     case 'PB': return 'PB - PARÇA BEKLER';
+    case 'ÖB': return 'ÖB - ÖZEL ALET BEKLER';
     case 'KK': return 'KK - KAZA KIRIM';
     case 'TB': return 'TB - TECRÜBE UÇUŞU';
     case 'B': return 'B - BAKIM';
@@ -53,7 +54,7 @@ const getCodeLabel = (code: string) => {
 };
 
 const BAKIM_CODES = ['B', 'BB', 'TBU'];
-const ARIZA_CODES = ['A', 'PB', 'KK', 'TB'];
+const ARIZA_CODES = ['A', 'PB', 'ÖB', 'KK', 'TB'];
 
 const isBakimText = (text: string) => {
   const t = text.toLocaleUpperCase('tr-TR');
@@ -73,6 +74,8 @@ const isArizaText = (text: string) => {
   return (
     t.includes('ARIZA') ||
     t.includes('PARÇA') ||
+    t.includes('ÖZEL ALET') ||
+    t.includes('OZEL ALET') ||
     t.includes('KAZA') ||
     t.includes('TECRÜBE') ||
     t.includes('ARIZALI') ||

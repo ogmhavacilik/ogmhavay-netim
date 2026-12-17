@@ -609,6 +609,7 @@ function doPost(e) {
             durum: String(eRow[7] || "").trim(),
             durumAyrintisi: String(eRow[8] || "").trim(),
             aciklama: String(eRow[9] || "").trim(),
+            bakimTuru: String(eRow[10] || "").trim(),
           });
         }
       }
@@ -1271,7 +1272,15 @@ function doPost(e) {
       var logSheet = findSheet(ss, "Envanter Log");
       if (!logSheet) {
         logSheet = ss.insertSheet("Envanter Log");
-        logSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama"]);
+        logSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"]);
+      } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
+        logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
+      }
+
+      var reqBakimTuru = params.bakimTuru !== undefined && params.bakimTuru !== null ? String(params.bakimTuru).trim() : "";
+      if (!reqBakimTuru && params.durumAyrintisi) {
+        var bMatchPast = String(params.durumAyrintisi).trim().match(/^BAKIM\s*\((.+)\)$/i);
+        if (bMatchPast && bMatchPast[1]) reqBakimTuru = bMatchPast[1].trim();
       }
 
       var data = logSheet.getDataRange().getValues();
@@ -1308,6 +1317,13 @@ function doPost(e) {
 
       if (foundRowIndex > 0) {
         setLogTimeValue(logSheet, foundRowIndex, 5, newHours, tip);
+        if (params.konum !== undefined) logSheet.getRange(foundRowIndex, 7).setValue(params.konum);
+        if (params.durum !== undefined) logSheet.getRange(foundRowIndex, 8).setValue(params.durum);
+        if (params.durumAyrintisi !== undefined) logSheet.getRange(foundRowIndex, 9).setValue(params.durumAyrintisi);
+        if (params.aciklama !== undefined) logSheet.getRange(foundRowIndex, 10).setValue(params.aciklama ? "'" + String(params.aciklama) : "");
+        if (params.bakimTuru !== undefined || reqBakimTuru) {
+          logSheet.getRange(foundRowIndex, 11).setValue(reqBakimTuru);
+        }
       } else {
         var id = date + "_" + kuyrukNo;
         
@@ -1318,10 +1334,11 @@ function doPost(e) {
           tip,
           "", // Temporary place for hours
           0,
-          "",
-          "FAAL",
-          "-",
-          "GERİYE DÖNÜK GİRİŞ"
+          params.konum !== undefined ? params.konum : "",
+          params.durum !== undefined ? params.durum : "FAAL",
+          params.durumAyrintisi !== undefined ? params.durumAyrintisi : "-",
+          params.aciklama !== undefined ? (params.aciklama ? "'" + String(params.aciklama) : "") : "GERİYE DÖNÜK GİRİŞ",
+          reqBakimTuru
         ]);
         foundRowIndex = logSheet.getLastRow();
         setLogTimeValue(logSheet, foundRowIndex, 5, newHours, tip);
@@ -1560,8 +1577,10 @@ function doPost(e) {
         logSheet = ss.insertSheet("Envanter Log");
         logSheet.appendRow([
           "ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", 
-          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama"
+          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"
         ]);
+      } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
+        logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
       }
 
       var faalLogSheet = findSheet(ss, "Faaliyet Log");
@@ -1678,9 +1697,15 @@ function doPost(e) {
         var newGovdeRaw = data.govdeUcusSaati;
         var newGovdeFormatted = formatToHHMM(newGovdeRaw, data.tip);
 
+        var newBakimTuru = data.bakimTuru !== undefined && data.bakimTuru !== null ? String(data.bakimTuru).trim() : "";
+        if (!newBakimTuru && data.durumAyrintisi) {
+          var bMatchAll = String(data.durumAyrintisi).trim().match(/^BAKIM\s*\((.+)\)$/i);
+          if (bMatchAll && bMatchAll[1]) newBakimTuru = bMatchAll[1].trim();
+        }
+
         if (!logEntry) {
           var targetRow = nextLogFullRow;
-          logSheet.getRange(targetRow, 1, 1, 10).setValues([[
+          logSheet.getRange(targetRow, 1, 1, 11).setValues([[
             logId, 
             dateStr, 
             kuyrukNo, 
@@ -1690,7 +1715,8 @@ function doPost(e) {
             data.konum,
             data.durum,
             data.durumAyrintisi,
-            data.aciklama ? "'" + String(data.aciklama) : ""
+            data.aciklama ? "'" + String(data.aciklama) : "",
+            newBakimTuru
           ]]);
           
           setLogTimeValue(logSheet, targetRow, 5, newGovdeRaw, data.tip);
@@ -1701,7 +1727,7 @@ function doPost(e) {
             data: [
               logId, dateStr, kuyrukNo, data.tip, 
               newGovdeRaw, faydaliVal, data.konum, data.durum, 
-              data.durumAyrintisi, data.aciklama
+              data.durumAyrintisi, data.aciklama, newBakimTuru
             ] 
           };
           nextLogFullRow++;
@@ -1722,6 +1748,8 @@ function doPost(e) {
           var oldAciklama = String(oldRow[9] || "").trim();
           if (oldAciklama.indexOf("'") === 0) oldAciklama = oldAciklama.substring(1);
           var newAciklama = String(data.aciklama || "").trim();
+
+          var oldBakimTuru = String(oldRow[10] || "").trim();
           
           var oldGovdeRaw = oldRow[4];
           var oldGovde = formatToHHMM(oldGovdeRaw, data.tip);
@@ -1736,14 +1764,16 @@ function doPost(e) {
           // Check if significant changes exist
           if (Math.abs(oldFaydali - finalFaydaliToUpdate) > 0.01 || oldKonum !== newKonum || 
               oldDurum !== newDurum || oldAyrinti !== newAyrinti || 
-              oldAciklama !== newAciklama || oldGovde !== formatToHHMM(finalGovdeToUpdate, data.tip)) {
+              oldAciklama !== newAciklama || oldBakimTuru !== newBakimTuru ||
+              oldGovde !== formatToHHMM(finalGovdeToUpdate, data.tip)) {
             
-            logSheet.getRange(logEntry.row, 6, 1, 5).setValues([[
+            logSheet.getRange(logEntry.row, 6, 1, 6).setValues([[
               finalFaydaliToUpdate,
               data.konum,
               data.durum,
               data.durumAyrintisi,
-              data.aciklama ? "'" + String(data.aciklama) : ""
+              data.aciklama ? "'" + String(data.aciklama) : "",
+              newBakimTuru
             ]]);
             logSheet.getRange(logEntry.row, 6).setNumberFormat("0.0#");
             setLogTimeValue(logSheet, logEntry.row, 5, finalGovdeToUpdate, data.tip);
@@ -1755,6 +1785,7 @@ function doPost(e) {
             logEntry.data[7] = data.durum;
             logEntry.data[8] = data.durumAyrintisi;
             logEntry.data[9] = data.aciklama;
+            logEntry.data[10] = newBakimTuru;
             updatedCount++;
           }
         }
@@ -1818,12 +1849,21 @@ function doPost(e) {
         logSheet = ss.insertSheet("Envanter Log");
         logSheet.appendRow([
           "ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", 
-          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama"
+          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"
         ]);
+      } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
+        logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
       }
       
       var faydaliVal = data.faydaliSaat;
       if (typeof faydaliVal === 'string') faydaliVal = parseFloat(faydaliVal.replace(',', '.')) || 0;
+
+      var singleBakimTuru = data.bakimTuru !== undefined && data.bakimTuru !== null ? String(data.bakimTuru).trim() : "";
+      if (!singleBakimTuru && data.durumAyrintisi) {
+        var bMatchSingle = String(data.durumAyrintisi).trim().match(/^BAKIM\s*\((.+)\)$/i);
+        if (bMatchSingle && bMatchSingle[1]) singleBakimTuru = bMatchSingle[1].trim();
+      }
+      var finalAnaliz = data.analizKodu || analyzeStatusGS(data);
 
       var logData = logSheet.getRange("A:A").getValues();
       var foundLog = false;
@@ -1831,7 +1871,7 @@ function doPost(e) {
         if (String(logData[i][0]).trim() === id) {
           logSheet.getRange(i + 1, 1, 1, 4).setValues([[id, dateStr, kuyrukNo, data.tip]]);
           logSheet
-            .getRange(i + 1, 6, 1, 5)
+            .getRange(i + 1, 6, 1, 6)
             .setValues([
               [
                 faydaliVal,
@@ -1839,6 +1879,7 @@ function doPost(e) {
                 data.durum,
                 data.durumAyrintisi,
                 data.aciklama ? "'" + String(data.aciklama) : "",
+                singleBakimTuru,
               ],
             ]);
           setLogTimeValue(logSheet, i + 1, 5, data.govdeUcusSaati, data.tip);
@@ -1860,6 +1901,7 @@ function doPost(e) {
           data.durum,
           data.durumAyrintisi,
           data.aciklama ? "'" + String(data.aciklama) : "",
+          singleBakimTuru,
         ]);
         var lastRowIdx = logSheet.getLastRow();
         setLogTimeValue(logSheet, lastRowIdx, 5, data.govdeUcusSaati, data.tip);
@@ -2862,14 +2904,17 @@ function analyzeStatusGS(item) {
     var n = normalizeTurkish(t);
 
     // Exact Code Match (Highest Priority)
-    var exactCodes = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'KK', 'X', 'TB'];
-    if (exactCodes.indexOf(t) !== -1) return t;
+    var exactCodes = ['B', 'BB', 'TBU', 'KM', 'A', 'PB', 'ÖB', 'OB', 'KK', 'X', 'TB'];
+    if (exactCodes.indexOf(t) !== -1) return t === 'OB' ? 'ÖB' : t;
 
     // Keyword Match - Use Normalized version 'n' for better matching
-    if (n.indexOf('TEKNİK BÜLTEN') !== -1 || n.indexOf('TEKNIK BULTEN') !== -1 || n.indexOf('TBU') !== -1) return 'TBU';
+    // BAKIM prefix check runs before TEKNİK BÜLTEN / TEST so "BAKIM ( ... )" is always classified as 'B'
     if (n.indexOf('BAKIM BEKLER') !== -1 || n === 'BB') return 'BB';
+    if (n.indexOf('BAKIM') === 0) return 'B';
+    if (n.indexOf('TEKNİK BÜLTEN') !== -1 || n.indexOf('TEKNIK BULTEN') !== -1 || n.indexOf('TBU') !== -1) return 'TBU';
     if (n.indexOf('BAKIM') !== -1) return 'B';
     if (n.indexOf('PARÇA BEKLER') !== -1 || n.indexOf('PARCA BEKLER') !== -1 || n === 'PB') return 'PB';
+    if (n.indexOf('OZEL ALET') !== -1 || n === 'OB') return 'ÖB';
     if (n.indexOf('TECRÜBE BEKLER') !== -1 || n.indexOf('TECRUBE BEKLER') !== -1 || n === 'TB' || n.indexOf('TECRÜBE') !== -1 || n.indexOf('TECRUBE') !== -1 || n.indexOf('TEST') !== -1) return 'TB';
     if (n.indexOf('KABUL MUAYENE') !== -1 || n === 'KM') return 'KM';
     if (n.indexOf('KAZA KIRIM') !== -1 || n === 'KK') return 'KK';
@@ -3220,7 +3265,10 @@ function performDailyMidnightLogging() {
       "Durum",
       "Durum Ayrıntısı",
       "Açıklama",
+      "Bakım Türü",
     ]);
+  } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
+    logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
   }
 
   var faalLogSheet = findSheet(ss, "Faaliyet Log");
@@ -3245,7 +3293,7 @@ function performDailyMidnightLogging() {
 
   // Cache full data for de-duplication and change detection
   var lastRowLog = logSheet.getLastRow();
-  var logFullData = lastRowLog > 1 ? logSheet.getRange(1, 1, lastRowLog, 10).getValues() : [];
+  var logFullData = lastRowLog > 1 ? logSheet.getRange(1, 1, lastRowLog, 11).getValues() : [];
   var logMap = {};
   logFullData.forEach(function(row, idx) {
     logMap[String(row[0]).trim()] = { row: idx + 1, data: row };
@@ -3264,6 +3312,12 @@ function performDailyMidnightLogging() {
     var faydaliVal = item.faydaliSaat;
     if (typeof faydaliVal === 'string') faydaliVal = parseFloat(faydaliVal.replace(',', '.')) || 0;
 
+    var itemBakimTuru = item.bakimTuru !== undefined && item.bakimTuru !== null ? String(item.bakimTuru).trim() : "";
+    if (!itemBakimTuru && item.durumAyrintisi) {
+      var bMatchMidnight = String(item.durumAyrintisi).trim().match(/^BAKIM\s*\((.+)\)$/i);
+      if (bMatchMidnight && bMatchMidnight[1]) itemBakimTuru = bMatchMidnight[1].trim();
+    }
+
     // Values for Log
     var newLogValues = [
       id,
@@ -3276,6 +3330,7 @@ function performDailyMidnightLogging() {
       item.durum,
       item.durumAyrintisi,
       item.aciklama ? "'" + String(item.aciklama) : "",
+      itemBakimTuru,
     ];
 
     // De-duplicate Envanter Log
@@ -3292,8 +3347,8 @@ function performDailyMidnightLogging() {
       var existingData = entry.data;
 
       var hasChanged = false;
-      // Check for changes (Tip to Aciklama)
-      for (var i = 3; i < 10; i++) { 
+      // Check for changes (Tip to Bakım Türü)
+      for (var i = 3; i < 11; i++) { 
          if (i === 4) continue; // Govde handled separately
          var existingVal = String(existingData[i] || "");
          var newVal = String(newLogValues[i] || "");
@@ -3311,12 +3366,13 @@ function performDailyMidnightLogging() {
 
       if (hasChanged) {
         logSheet.getRange(targetRow, 1, 1, 4).setValues([[id, dateStr, item.kuyrukNo, item.tip]]);
-        logSheet.getRange(targetRow, 6, 1, 5).setValues([[
+        logSheet.getRange(targetRow, 6, 1, 6).setValues([[
           faydaliVal,
           item.konum,
           item.durum,
           item.durumAyrintisi,
-          item.aciklama ? "'" + String(item.aciklama) : ""
+          item.aciklama ? "'" + String(item.aciklama) : "",
+          itemBakimTuru
         ]]);
         setLogTimeValue(logSheet, targetRow, 5, item.govdeUcusSaati, item.tip);
         logSheet.getRange(targetRow, 6).setNumberFormat("0.0#");
@@ -3959,7 +4015,7 @@ function generateFormattedFaaliyetExcel(ssId) {
     h2.push("Bakım", "Arıza", "Olmadığı", "", "", "");
     tempSheet.getRange(2, 1, 1, h2.length).setValues([h2]);
     tempSheet.getRange(2, sCol).setBackground("#ffff00").setFontWeight("bold");
-    tempSheet.getRange(2, sCol+1).setBackground("#ff0000").setFontColor("white").setFontWeight("bold");
+    tempSheet.getRange(2, sCol+1).setBackground("#cc0000").setFontColor("white").setFontWeight("bold");
     tempSheet.getRange(2, sCol+2).setBackground("#7030a0").setFontColor("white").setFontWeight("bold");
 
     aircrafts.forEach(function(k, idx) {
@@ -3967,8 +4023,8 @@ function generateFormattedFaaliyetExcel(ssId) {
       var b = 0, a = 0, o = 0, f = 0;
       dates.forEach(function(d) {
         var c = grid[k][d] || ""; row.push(c === "F" ? "" : c);
-        if (['B', 'BB', 'KM'].indexOf(c) !== -1) b++;
-        else if (['A', 'PB', 'KK'].indexOf(c) !== -1) a++;
+        if (['B', 'BB', 'TBU', 'KM'].indexOf(c) !== -1) b++;
+        else if (['A', 'PB', 'ÖB', 'KK'].indexOf(c) !== -1) a++;
         else if (c === 'X') o++;
         else if (c === 'F') f++;
       });
@@ -3978,8 +4034,12 @@ function generateFormattedFaaliyetExcel(ssId) {
       tempSheet.getRange(r, 1, 1, row.length).setValues([row]).setBorder(true, true, true, true, true, true);
       for (var c = 0; c < dates.length; c++) {
         var cell = tempSheet.getRange(r, 4 + c), val = cell.getValue();
-        if (['B', 'BB', 'KM'].indexOf(val) !== -1) cell.setBackground("#ffff00");
-        else if (['A', 'PB', 'KK'].indexOf(val) !== -1) cell.setBackground("#ff0000").setFontColor("white");
+        if (['B', 'BB', 'TBU', 'KM'].indexOf(val) !== -1) cell.setBackground("#ffff00").setFontColor("black");
+        else if (val === 'KK') cell.setBackground("#7f0000").setFontColor("white");
+        else if (val === 'A') cell.setBackground("#cc0000").setFontColor("white");
+        else if (val === 'PB') cell.setBackground("#ef4444").setFontColor("white");
+        else if (val === 'ÖB') cell.setBackground("#fca5a5").setFontColor("#7f1d1d");
+        else if (val === 'TB') cell.setBackground("#40e0d0").setFontColor("black");
         else if (val === 'X') cell.setBackground("#7030a0").setFontColor("white");
       }
     });

@@ -31,6 +31,7 @@ interface DataUpdateFormProps {
       konum?: string;
       durum?: string;
       durumAyrintisi?: string;
+      bakimTuru?: string;
       aciklama?: string;
       assignedCode?: string;
       bakim50H?: string;
@@ -48,6 +49,235 @@ interface DataUpdateFormProps {
     isPastDate: boolean
   ) => void;
 }
+
+const BAKIM_TURLERI_BY_TYPE: Record<string, string[]> = {
+  'Bell-429': [
+    'BFF: BEFORE FIRST FLIGHT OF THE DAY',
+    'ALF: AFTER LAST FLIGHT OF THE DAY',
+    'TA: TURNAROUND CHECK',
+    '50 HOUR INSPECTION',
+    '200 HOUR INSPECTION',
+    '400 HOUR INSPECTION',
+    '800 HOUR INSPECTION',
+    '600 HOUR OR 12 MONTH INSPECTION',
+    '800 HOUR OR 12 MONTH INSPECTION',
+    '800 HOUR OR 24 MONTH INSPECTION',
+    '1200 HOUR INSPECTION',
+    '1600 HOUR OR 2 YEAR INSPECTION',
+    '12 MONTH INSPECTION',
+    '2 YEAR INSPECTION',
+    '3 YEAR INSPECTION',
+    '4 YEAR INSPECTION',
+    '5 YEAR INSPECTION',
+    '6 YEAR INSPECTION',
+    '7 YEAR INSPECTION',
+    '8 YEAR INSPECTION',
+    '10 YEAR INSPECTION',
+    '12 YEAR INSPECTION',
+    '5000 HOUR INSPECTION',
+    '6000 HOUR INSPECTION',
+    '8000 HOUR INSPECTION',
+    '10000 HOUR INSPECTION',
+    '15000 HOUR OR 15 YEAR INSPECTION',
+    '1600 FLIGHT CYCLE INSPECTION',
+    '5000 RIN INSPECTION',
+    '100 HOUR COMPONENTS INSPECTIONS',
+    '5000 HOUR COMPONENTS INSPECTIONS',
+    '100 HOUR ENGINE INSPECTIONS',
+    '150 HOUR ENGINE INSPECTIONS',
+    '200 HOUR ENGINE INSPECTIONS',
+    '800 HOUR ENGINE INSPECTIONS',
+    '900 HOUR ENGINE INSPECTIONS',
+    '12 MONTH ENGINE INSPECTIONS',
+    'DİĞER'
+  ],
+  'T-70': [
+    '10 H – BIFILAR LUBRICATION (SANDY / DUSTY OPERATIONS)',
+    '14 DAYS – ENGINE START-UP',
+    '40 H – PMS INSPECTIONS',
+    '40 H / 30 DAYS – LUBRICATION CHECKS',
+    '40 H – ROTOR, CONTROL AND TRANSMISSION CHECKS',
+    '40 H – TAIL ROTOR DE-ICE SYSTEM INSPECTION',
+    '40 EH – T700 ENGINE INSPECTIONS (30 / 40 EH)',
+    '50 EH – ENGINE COMPRESSOR / HOT SECTION CLEANING',
+    '100 H – HELITAC, ELT AND RESCUE HOIST INSPECTIONS',
+    '100 EH – T700 ENGINE INSPECTIONS',
+    '120 H – MAINTENANCE CHECKS',
+    '125 EH – ENGINE COMPRESSOR CLEANING',
+    '125 AH – APU INSPECTION',
+    '250 AH – APU INSPECTION',
+    '500 AH – APU INSPECTION',
+    '400 H – RESCUE HOIST INSPECTION',
+    '480 H – PHASED MAINTENANCE INSPECTION (PMI 1)',
+    '480 H – TAIL WHEEL BEARINGS LUBRICATION',
+    '480 H – UNDERWATER BEACON CLEANING / TESTING',
+    '960 H / 48 MONTHS – PHASED MAINTENANCE INSPECTION (PMI 2)',
+    '960 H / 6 MONTHS – MAINTENANCE CHECKS',
+    '960 H / 12 MONTHS – MAINTENANCE CHECKS',
+    '1500 AH / 24 MONTHS / 3000 C – APU INSPECTIONS',
+    'DİĞER'
+  ],
+  'AT-802': [
+    'PREFLIGHT INSPECTIONS',
+    '25 HOUR INSPECTION',
+    '50 HOUR INSPECTION',
+    '100 HOUR INSPECTION',
+    '200 HOUR INSPECTION',
+    '300 HOUR INSPECTION',
+    '300 MOTOR BAKIMI',
+    '400 HOUR INSPECTION',
+    '800 HOUR INSPECTION',
+    '1000 HOUR INSPECTION',
+    '1500 HOUR H.S.I INSPECTION',
+    '2000 HOUR INSPECTION',
+    '3 MONTH INSPECTION',
+    '3 MONTH / 50 HOUR INSPECTION',
+    'ANNUAL INSPECTION',
+    '2 YEAR INSPECTION',
+    '10 YEAR / 2000 HOUR INSPECTION',
+    'CONTINUED AIR-WORTHINESS INSPECTION',
+    'DAILY INSPECTION',
+    'WEEKLY INSPECTION',
+    'MONTHLY INSPECTION',
+    'DİĞER'
+  ],
+  'C-650': [
+    '400 HOUR / 12 MONTH INSPECTION – DOCUMENT 1',
+    '400 HOUR INSPECTION – DOCUMENT 2',
+    '12 MONTH INSPECTION – DOCUMENT 3',
+    '400 HOUR / 24 MONTH INSPECTION – DOCUMENT 4',
+    '800 HOUR / 24 MONTH INSPECTION – DOCUMENT 5',
+    '800 HOUR INSPECTION – DOCUMENT 6',
+    '24 MONTH INSPECTION – DOCUMENT 7',
+    '1200 HOUR / 36 MONTH INSPECTION – DOCUMENT 8',
+    '36 MONTH INSPECTION – DOCUMENT 9',
+    '72 MONTH INSPECTION – DOCUMENT 11',
+    '2400 HOUR / 72 MONTH INSPECTION – DOCUMENT 19',
+    '200 HOUR INSPECTION – DOCUMENT 20',
+    'UYGULANABİLİRLİK – DOCUMENT 21',
+    'UYGULANABİLİRLİK– DOCUMENT 25',
+    '4800 HOUR INSPECTION – DOCUMENT 26',
+    '6 MONTH INSPECTION – DOCUMENT 28',
+    '24 MONTH INSPECTION – DOCUMENT 30',
+    'APU HOUR INSPECTION – DOCUMENT 31',
+    '5000 HOUR INSPECTION – DOCUMENT 38',
+    'UYGULANABİLİRLİK – DOCUMENT 40',
+    '2100 HOUR INSPECTION – DOCUMENT 41',
+    '12 MONTH INSPECTION – DOCUMENT 42',
+    '24 MONTH INSPECTION – DOCUMENT 43',
+    'PERİYOT / BİRİM KONTROLÜ – DOCUMENT 45',
+    '100 HOUR / 12 MONTH INSPECTION – DOCUMENT 46',
+    '800 HOUR / 12 MONTH INSPECTION – DOCUMENT 47',
+    '6 MONTH INSPECTION – DOCUMENT 50',
+    '1200 HOUR INSPECTION – DOCUMENT 51',
+    '100 HOUR INSPECTION – DOCUMENT MA',
+    '600 HOUR INSPECTION – DOCUMENT MD',
+    '900 HOUR INSPECTION – DOCUMENT ME',
+    '1200 HOUR INSPECTION – DOCUMENT MG',
+    '2400 HOUR / 72 MONTH INSPECTION – DOCUMENT MI',
+    '12000 HOUR INITIAL INSPECTION – DOCUMENT ML',
+    'DİĞER'
+  ],
+  'B-360': [
+    '48M/800H INSPECTION DETAIL 1',
+    '48M/800H INSPECTION DETAIL 2',
+    '48M/800H INSPECTION DETAIL 3',
+    '48M/800H INSPECTION DETAIL 4',
+    '12M INSPECTION DETAIL 8',
+    '1200H INSPECTION DETAIL 9',
+    '1000AFL INSPECTION DETAIL 10',
+    '30M/2400H INSPECTION DETAIL 11',
+    '24M INSPECTION DETAIL 12',
+    '2500AFL INSPECTION DETAIL 13',
+    '36M/3000AFL INSPECTION DETAIL 14',
+    '60M INSPECTION DETAIL 15',
+    '5000AFL INSPECTION DETAIL 16',
+    '72M/8000AFL INSPECTION DETAIL 20 (LG O/H Remove/install/rigging)',
+    '48M INSPECTION DETAIL 25',
+    '100H(NEW OR OVERHAUL) INSPECTION DETAIL 28',
+    '1200H INSPECTION DETAIL 29',
+    '5000H INSPECTION DETAIL 30',
+    '18M INSPECTION DETAIL 31',
+    '60M INSPECTION DETAIL 33',
+    'FIRST 72M/EVERY 12M INSPECTION DETAIL 34',
+    '120M INSPECTION DETAIL 35 (Can Yeleği Değişimi)',
+    'A/R INSPECTION DETAIL 36',
+    'A/R INSPECTION DETAIL 40 (Hot Section Inspection)',
+    '12M INSPECTION DETAIL 41',
+    '12M INSPECTION DETAIL 42',
+    '24M/800H INSPECTION DETAIL 43',
+    '48M/6500H INSPECTION DETAIL 45',
+    '48M/2000H INSPECTION DETAIL 46',
+    'A/R INSPECTION DETAIL 51',
+    '60M INSPECTION DETAIL 52',
+    '48M/800H PERFORM RAISBECK ENGINEERING DETAIL 2 INSPECTION',
+    '48M/800H ACCOMPLISH RAISBECK ENGINEERING DETAIL 1 INSPECTION',
+    '200H ACCOMPLISH REMOTE STAND BY CONTROLLER DETAIL INSPECTION',
+    '200H EO/IR SENSOR LIFT MECHANISM DETAIL INSPECTION',
+    '200H FUSELAGE UNDERSIDE RAIL MOUNTING DETAIL INSPECTION',
+    'A/R REMOVABLE EXTERNAL BAGGAGE COMPARTMENT DETAIL INSPECTION',
+    '200H UPPER SATCOM RADOME DETAIL INSPECTION',
+    '200H NO. 1 ENGINE - MINOR',
+    '200H NO. 2 ENGINE - MINOR',
+    '12M/200H NO.1 PROPELLER - DE-ICE SYSTEM 200 HOUR / 12 MONTH INSPECTION',
+    '12M/200H NO.2 PROPELLER - - DE-ICE SYSTEM 200 HOUR / 12 MONTH INSPECTION',
+    'DİĞER'
+  ]
+};
+
+const getBakimTuruOptions = (tip?: string | null): string[] => {
+  if (tip && BAKIM_TURLERI_BY_TYPE[tip]) {
+    return BAKIM_TURLERI_BY_TYPE[tip];
+  }
+  return ['DİĞER'];
+};
+
+const parseExistingBakimTuru = (
+  rawDurumAyrintisi: string | undefined | null,
+  rawBakimTuru: string | undefined | null,
+  aircraftTip?: string | null
+) => {
+  const ayr = String(rawDurumAyrintisi || '').trim();
+  const explicitBT = String(rawBakimTuru || '').trim();
+  const match = ayr.match(/^BAKIM\s*\((.+)\)$/i);
+  const isBakim = Boolean(match) || ayr.toLocaleUpperCase('tr-TR') === 'BAKIM';
+  const combinedStr = match ? match[1].trim() : explicitBT;
+
+  if (!isBakim) {
+    return {
+      durumAyrintisiValue: ayr,
+      selected: [] as string[],
+      digerText: ''
+    };
+  }
+
+  const options = getBakimTuruOptions(aircraftTip).filter(opt => opt !== 'DİĞER');
+  const tokens = combinedStr
+    ? combinedStr.split(',').map(t => t.trim()).filter(Boolean)
+    : [];
+
+  const selected: string[] = [];
+  const customTokens: string[] = [];
+
+  tokens.forEach(tok => {
+    const matchedOpt = options.find(opt => opt.toLocaleUpperCase('tr-TR') === tok.toLocaleUpperCase('tr-TR'));
+    if (matchedOpt) {
+      if (!selected.includes(matchedOpt)) selected.push(matchedOpt);
+    } else {
+      customTokens.push(tok);
+    }
+  });
+
+  if (customTokens.length > 0 && !selected.includes('DİĞER')) {
+    selected.push('DİĞER');
+  }
+
+  return {
+    durumAyrintisiValue: 'BAKIM',
+    selected,
+    digerText: customTokens.join(', ')
+  };
+};
 
 const formatForDateInput = (val: string | undefined | null) => {
   if (!val || val === '-') return '';
@@ -164,6 +394,16 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
   const [isUpdateCompleted, setIsUpdateCompleted] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'warning', text: string } | null>(null);
   const [validationErrors, setValidationErrors] = useState<Record<string, boolean>>({});
+  const [selectedBakimTurleri, setSelectedBakimTurleri] = useState<string[]>([]);
+  const [digerBakimTuruText, setDigerBakimTuruText] = useState('');
+  const [activeBakimIdx, setActiveBakimIdx] = useState<number>(0);
+  const [typeAheadQuery, setTypeAheadQuery] = useState<string>('');
+  const bakimListRef = React.useRef<HTMLDivElement | null>(null);
+  const bakimOptionRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
+  const digerInputRef = React.useRef<HTMLInputElement | null>(null);
+  const typeAheadBufferRef = React.useRef<string>('');
+  const typeAheadResetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typeAheadBadgeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [at802Step, setAt802Step] = useState<1 | 2 | 3>(1);
   const [dailyDataSavedForAt802, setDailyDataSavedForAt802] = useState(false);
@@ -212,6 +452,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     setSelectedKuyruk('');
     setSelectedAircraft(null);
     setValidationErrors({});
+    setSelectedBakimTurleri([]);
+    setDigerBakimTuruText('');
     setIsUpdateCompleted(false);
     initializationRef.current = '';
   };
@@ -291,6 +533,334 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     if (validationErrors[field]) {
       setValidationErrors(prev => ({ ...prev, [field]: false }));
     }
+    if (field === 'durumAyrintisi' || field === 'durum') {
+      setValidationErrors(prev => ({ ...prev, bakimTuru: false, digerBakimTuruText: false }));
+    }
+  };
+
+  const toggleBakimTuruOption = (option: string) => {
+    const willBeChecked = !selectedBakimTurleri.includes(option);
+    setSelectedBakimTurleri(prev => {
+      const exists = prev.includes(option);
+      const next = exists ? prev.filter(item => item !== option) : [...prev, option];
+      return next;
+    });
+    if (validationErrors.bakimTuru || validationErrors.digerBakimTuruText) {
+      setValidationErrors(prev => ({ ...prev, bakimTuru: false, digerBakimTuruText: false }));
+    }
+    if (option === 'DİĞER' && willBeChecked) {
+      setTimeout(() => {
+        digerInputRef.current?.focus();
+      }, 40);
+    }
+  };
+
+  const getFormattedBakimTuruString = (): string => {
+    const items: string[] = [];
+    selectedBakimTurleri.forEach(item => {
+      if (item === 'DİĞER') {
+        const custom = digerBakimTuruText.trim();
+        if (custom && !items.includes(custom)) items.push(custom);
+      } else if (!items.includes(item)) {
+        items.push(item);
+      }
+    });
+    return items.join(', ');
+  };
+
+  const toUpperTRForJump = (str: string) =>
+    str.replace(/i/g, 'İ').replace(/ı/g, 'I').toUpperCase().trim();
+
+  const toAsciiFoldForJump = (str: string) =>
+    toUpperTRForJump(str)
+      .replace(/İ/g, 'I')
+      .replace(/Ğ/g, 'G')
+      .replace(/Ü/g, 'U')
+      .replace(/Ş/g, 'S')
+      .replace(/Ö/g, 'O')
+      .replace(/Ç/g, 'C');
+
+  const jumpToOptionByQuery = (rawQuery: string, options: string[], isRepeatedSingleChar: boolean) => {
+    if (options.length === 0) return;
+    const qTR = toUpperTRForJump(rawQuery);
+    const qAscii = toAsciiFoldForJump(rawQuery);
+    if (!qTR) return;
+
+    const findFrom = (startIdx: number, prefixTR: string, prefixAscii: string): number => {
+      for (let step = 0; step < options.length; step++) {
+        const idx = (startIdx + step) % options.length;
+        const opt = options[idx];
+        if (toUpperTRForJump(opt).startsWith(prefixTR)) return idx;
+      }
+      for (let step = 0; step < options.length; step++) {
+        const idx = (startIdx + step) % options.length;
+        const opt = options[idx];
+        if (toAsciiFoldForJump(opt).startsWith(prefixAscii)) return idx;
+      }
+      return -1;
+    };
+
+    let matchedIdx = -1;
+    if (isRepeatedSingleChar) {
+      const charTR = qTR.charAt(0);
+      const charAscii = qAscii.charAt(0);
+      matchedIdx = findFrom((activeBakimIdx + 1) % options.length, charTR, charAscii);
+    } else {
+      matchedIdx = findFrom(0, qTR, qAscii);
+      if (matchedIdx === -1 && qTR.length > 1) {
+        const lastChar = rawQuery.slice(-1);
+        const lastTR = toUpperTRForJump(lastChar);
+        const lastAscii = toAsciiFoldForJump(lastChar);
+        typeAheadBufferRef.current = lastChar;
+        matchedIdx = findFrom((activeBakimIdx + 1) % options.length, lastTR, lastAscii);
+      }
+    }
+
+    if (matchedIdx !== -1) {
+      setActiveBakimIdx(matchedIdx);
+      const displayQ = isRepeatedSingleChar ? qTR.charAt(0) : toUpperTRForJump(typeAheadBufferRef.current);
+      setTypeAheadQuery(displayQ);
+      if (typeAheadBadgeTimerRef.current) clearTimeout(typeAheadBadgeTimerRef.current);
+      typeAheadBadgeTimerRef.current = setTimeout(() => {
+        setTypeAheadQuery('');
+      }, 1200);
+
+      const el = bakimOptionRefs.current[matchedIdx];
+      if (el) {
+        el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        el.focus({ preventScroll: true });
+      }
+    }
+  };
+
+  const handleBakimListKeyDown = (e: React.KeyboardEvent, options: string[]) => {
+    if (options.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const nextIdx = Math.min(options.length - 1, activeBakimIdx + 1);
+      setActiveBakimIdx(nextIdx);
+      const el = bakimOptionRefs.current[nextIdx];
+      if (el) {
+        el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        el.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const nextIdx = Math.max(0, activeBakimIdx - 1);
+      setActiveBakimIdx(nextIdx);
+      const el = bakimOptionRefs.current[nextIdx];
+      if (el) {
+        el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        el.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (e.key === 'Home') {
+      e.preventDefault();
+      setActiveBakimIdx(0);
+      const el = bakimOptionRefs.current[0];
+      if (el) {
+        el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        el.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      const lastIdx = options.length - 1;
+      setActiveBakimIdx(lastIdx);
+      const el = bakimOptionRefs.current[lastIdx];
+      if (el) {
+        el.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+        el.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (e.key === 'Enter' || (e.key === ' ' && !typeAheadBufferRef.current)) {
+      e.preventDefault();
+      const opt = options[activeBakimIdx];
+      if (opt) toggleBakimTuruOption(opt);
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const prevBuf = typeAheadBufferRef.current;
+      const nextBuf = prevBuf + e.key;
+      typeAheadBufferRef.current = nextBuf;
+      if (typeAheadResetTimerRef.current) clearTimeout(typeAheadResetTimerRef.current);
+      typeAheadResetTimerRef.current = setTimeout(() => {
+        typeAheadBufferRef.current = '';
+      }, 900);
+
+      const upperBuf = toUpperTRForJump(nextBuf);
+      const firstChar = upperBuf.charAt(0);
+      const isRepeatedSingleChar =
+        upperBuf.length > 1 && upperBuf.split('').every(ch => ch === firstChar);
+
+      jumpToOptionByQuery(nextBuf, options, isRepeatedSingleChar);
+    }
+  };
+
+  useEffect(() => {
+    if (formData.durum === Status.GAYRI_FAAL && formData.durumAyrintisi === 'BAKIM') {
+      setActiveBakimIdx(0);
+      setTypeAheadQuery('');
+      typeAheadBufferRef.current = '';
+      const t = setTimeout(() => {
+        bakimListRef.current?.focus({ preventScroll: true });
+      }, 50);
+      return () => clearTimeout(t);
+    }
+  }, [formData.durum, formData.durumAyrintisi]);
+
+  const renderBakimTuruSelector = (aircraftTip?: string | null) => {
+    const options = getBakimTuruOptions(aircraftTip);
+    const hasDigerSelected = selectedBakimTurleri.includes('DİĞER');
+    return (
+      <div className={`space-y-3 md:col-span-2 p-4 rounded-2xl border-2 transition-all bg-black/40 ${
+        validationErrors.bakimTuru || validationErrors.digerBakimTuruText
+          ? 'border-red-500 shadow-[0_0_14px_rgba(239,68,68,0.45)]'
+          : 'border-amber-500/40'
+      }`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+          <div>
+            <label className="block text-amber-400 font-black text-[11px] uppercase tracking-[0.25em]">
+              BAKIM TÜRÜNÜ SEÇİNİZ ({aircraftTip || 'GENEL'}) <span className="text-red-400">* EN AZ 1 SEÇİM ZORUNLU</span>
+            </label>
+            <p className="text-[10px] text-white/65 font-semibold mt-0.5">
+              Listeden bir veya birden fazla bakım türü seçebilirsiniz. Listedeyken klavyeden harf yazdığınızda o harfle başlayan satıra hemen atlar; en altta &quot;DİĞER&quot; bulunur.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {typeAheadQuery && (
+              <span className="px-2.5 py-1 rounded-md bg-amber-400 text-black font-black text-[10px] uppercase tracking-wider shadow">
+                HARF: {typeAheadQuery}
+              </span>
+            )}
+            {selectedBakimTurleri.length > 0 && (
+              <span className="px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black text-[10px] uppercase">
+                {selectedBakimTurleri.length} SEÇİLDİ
+              </span>
+            )}
+          </div>
+        </div>
+
+        {selectedBakimTurleri.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {selectedBakimTurleri.map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => toggleBakimTuruOption(item)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600/25 border border-emerald-400/50 text-emerald-200 hover:bg-red-500/25 hover:border-red-400/60 hover:text-white text-[10px] font-black transition-colors"
+                title="Kaldırmak için tıklayın"
+              >
+                <span>{item}</span>
+                <span className="text-xs leading-none">×</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div
+          ref={bakimListRef}
+          role="listbox"
+          aria-multiselectable="true"
+          tabIndex={0}
+          onKeyDown={(e) => handleBakimListKeyDown(e, options)}
+          onClick={() => {
+            if (document.activeElement !== bakimListRef.current && !bakimOptionRefs.current.includes(document.activeElement as HTMLButtonElement)) {
+              bakimListRef.current?.focus({ preventScroll: true });
+            }
+          }}
+          className="bg-white text-gray-900 rounded-xl border-2 border-white/80 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/40 outline-none max-h-60 overflow-y-auto divide-y divide-gray-200 shadow-inner custom-scrollbar"
+        >
+          {options.map((opt, idx) => {
+            const checked = selectedBakimTurleri.includes(opt);
+            const isDiger = opt === 'DİĞER';
+            const isActive = idx === activeBakimIdx;
+            return (
+              <button
+                key={opt}
+                ref={(el) => {
+                  bakimOptionRefs.current[idx] = el;
+                }}
+                type="button"
+                role="option"
+                aria-selected={checked}
+                onClick={() => {
+                  setActiveBakimIdx(idx);
+                  toggleBakimTuruOption(opt);
+                }}
+                className={`w-full flex items-center justify-between gap-3 text-left px-3.5 py-2.5 text-xs font-bold transition-colors outline-none ${
+                  isDiger ? 'border-t-2 border-gray-300 bg-amber-50/70' : ''
+                } ${
+                  isActive
+                    ? 'bg-amber-200 text-black ring-2 ring-inset ring-amber-600'
+                    : checked
+                      ? 'bg-emerald-50 text-emerald-950'
+                      : 'hover:bg-gray-100 text-gray-900'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 text-[10px] font-black transition-colors ${
+                      checked
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'bg-white border-gray-400 text-transparent'
+                    }`}
+                  >
+                    ✓
+                  </span>
+                  <span className={`truncate ${isDiger ? 'uppercase tracking-wider text-amber-800 font-black' : ''}`}>
+                    {opt}
+                  </span>
+                </span>
+                {checked && (
+                  <span className="text-[10px] font-black uppercase text-emerald-700 shrink-0">
+                    SEÇİLİ
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {hasDigerSelected && (
+          <div className="pt-2 border-t border-white/10 space-y-1.5">
+            <label className="block text-amber-300 font-black text-[10px] uppercase tracking-[0.25em]">
+              DİĞER BAKIM TÜRÜ AÇIKLAMASI <span className="text-red-400">(ZORUNLU)</span>
+            </label>
+            <input
+              type="text"
+              value={digerBakimTuruText}
+              onChange={(e) => {
+                setDigerBakimTuruText(e.target.value);
+                if (validationErrors.digerBakimTuruText) {
+                  setValidationErrors(prev => ({ ...prev, digerBakimTuruText: false }));
+                }
+              }}
+              placeholder="Bakım türünü yazınız..."
+              className={`w-full bg-white text-black border-2 rounded-xl px-4 py-2.5 text-sm font-bold outline-none transition-all ${
+                validationErrors.digerBakimTuruText
+                  ? 'border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.5)]'
+                  : 'border-amber-400 focus:border-emerald-500'
+              }`}
+            />
+          </div>
+        )}
+
+        {(validationErrors.bakimTuru || validationErrors.digerBakimTuruText) && (
+          <p className="text-red-400 text-[11px] font-black uppercase tracking-wide">
+            {validationErrors.digerBakimTuruText
+              ? 'Lütfen "DİĞER" için bakım türü açıklaması yazınız.'
+              : 'Lütfen listeden en az bir bakım türü seçiniz.'}
+          </p>
+        )}
+      </div>
+    );
   };
 
   const handleAt802InputChange = (field: string, value: string) => {
@@ -523,6 +1093,9 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     setBakimTakipData(null);
     setBakimTakipInputs({});
     setBakimTakipMsg(null);
+    setSelectedBakimTurleri([]);
+    setDigerBakimTuruText('');
+    setValidationErrors({});
     initializationRef.current = '';
   };
 
@@ -530,7 +1103,11 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     e.preventDefault();
     if (!selectedAircraft) return;
 
-    // validation for mandatory start times
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const isPastDate = formData.islemTarihi < today;
+
+    // validation for mandatory start times and Bakım Türü
     const newErrors: Record<string, boolean> = {};
     const isCurrentGayriFaal = selectedAircraft.durum === Status.GAYRI_FAAL;
     const isCurrentFaal = !isCurrentGayriFaal;
@@ -543,23 +1120,30 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
     if (isCurrentGayriFaal && isNewFaal && !formData.intraDayEndTime) {
       newErrors.intraDayEndTime = true;
     }
+    if (!isPastDate && isNewGayriFaal && formData.durumAyrintisi === 'BAKIM') {
+      if (selectedBakimTurleri.length === 0) {
+        newErrors.bakimTuru = true;
+      } else if (selectedBakimTurleri.includes('DİĞER') && !digerBakimTuruText.trim()) {
+        newErrors.digerBakimTuruText = true;
+      }
+    }
 
     if (Object.keys(newErrors).length > 0) {
       setValidationErrors(newErrors);
-      let errText = 'Hata: Faal/Gayri Faal başlangıç saatleri zorunlu veridir, lütfen giriniz!';
+      let errText = 'Hata: Zorunlu alanları lütfen doldurunuz!';
       if (newErrors.intraDayStartTime) {
         errText = "HATA: Faal durumdan Gayri Faal duruma geçerken 'GAYRI FAAL BAŞLANGIÇ SAATİ' girilmesi zorunludur!";
       } else if (newErrors.intraDayEndTime) {
         errText = "HATA: Gayri Faal durumdan Faal duruma geçerken 'FAAL BAŞLANGIÇ SAATİ' girilmesi zorunludur!";
+      } else if (newErrors.bakimTuru) {
+        errText = "HATA: 'BAKIM' seçildiğinde en az bir 'BAKIM TÜRÜ' seçilmesi zorunludur!";
+      } else if (newErrors.digerBakimTuruText) {
+        errText = "HATA: 'DİĞER' bakım türü seçildiğinde açıklama metni girilmesi zorunludur!";
       }
       setMessage({ type: 'error', text: errText });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const isPastDate = formData.islemTarihi < today;
 
     // Validation checks for flight hours (previous and subsequent limits) have been removed per user request to allow retroactive updates and corrections of past day flight hours freely.
 
@@ -608,6 +1192,13 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       return;
     }
 
+    const bakimTuruStr = (formData.durum === Status.GAYRI_FAAL && formData.durumAyrintisi === 'BAKIM')
+      ? getFormattedBakimTuruString()
+      : '';
+    const effectiveDurumAyrintisi = (formData.durum === Status.GAYRI_FAAL && formData.durumAyrintisi === 'BAKIM' && bakimTuruStr)
+      ? `BAKIM ( ${bakimTuruStr} )`
+      : formData.durumAyrintisi;
+
     let finalData: Record<string, any>;
     
     if (selectedAircraft.tip === 'AT-802') {
@@ -620,7 +1211,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
         motorCalisma: at802Data.motorCalisma,
         konum: formData.konum,
         durum: formData.durum,
-        durumAyrintisi: formData.durumAyrintisi,
+        durumAyrintisi: effectiveDurumAyrintisi,
         aciklama: cleanDescription(formData.aciklama),
         intraDayStartTime: formData.intraDayStartTime,
         intraDayEndTime: formData.intraDayEndTime,
@@ -652,7 +1243,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
           }
         }
       } else {
-        finalData = { ...formData, aciklama: cleanDescription(formData.aciklama) };
+        finalData = { ...formData, durumAyrintisi: effectiveDurumAyrintisi, aciklama: cleanDescription(formData.aciklama) };
         
         // Tarih Formatlama (DD.MM.YYYY veya T-70 için GG-AA-YY)
         if (finalData.bakimTakvimTarih) {
@@ -716,7 +1307,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       if (onSaveIntraDay && (formData.intraDayStartTime || formData.intraDayEndTime)) {
         const statusToAnalyze = { 
           durum: formData.durum, 
-          durumAyrintisi: formData.durumAyrintisi, 
+          durumAyrintisi: effectiveDurumAyrintisi, 
           aciklama: formData.aciklama 
         };
         
@@ -747,7 +1338,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       // Kullanıcı isteği: İşlem tarihi ne olursa olsun ilgili hava aracının dosyasında güncelleme yapılır.
       const statusToAnalyze = {
         durum: formData.durum,
-        durumAyrintisi: formData.durumAyrintisi,
+        durumAyrintisi: effectiveDurumAyrintisi,
         aciklama: formData.aciklama
       };
       const analysis = analyzeStatus(statusToAnalyze);
@@ -786,8 +1377,9 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
           selectedAircraft.tip,
           formData.konum,
           formData.durum,
-          formData.durumAyrintisi,
-          formData.aciklama
+          effectiveDurumAyrintisi,
+          formData.aciklama,
+          bakimTuruStr
         );
 
           if (pastLogResult.success) {
@@ -801,7 +1393,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                   faydaliSaat: formData.faydaliSaat,
                   konum: formData.konum,
                   durum: formData.durum,
-                  durumAyrintisi: formData.durumAyrintisi,
+                  durumAyrintisi: effectiveDurumAyrintisi,
+                  bakimTuru: bakimTuruStr,
                   aciklama: formData.aciklama
                 },
                 true
@@ -848,7 +1441,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
               faydaliSaat: logFaydaliSaat,
               konum: formData.konum,
               durum: formData.durum,
-              durumAyrintisi: formData.durumAyrintisi,
+              durumAyrintisi: effectiveDurumAyrintisi,
+              bakimTuru: bakimTuruStr,
               aciklama: formData.aciklama,
               analizKodu: analysis.code
             }
@@ -878,7 +1472,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
               faydaliSaat: formData.faydaliSaat,
               konum: formData.konum,
               durum: formData.durum,
-              durumAyrintisi: formData.durumAyrintisi,
+              durumAyrintisi: effectiveDurumAyrintisi,
+              bakimTuru: bakimTuruStr,
               aciklama: formData.aciklama,
               assignedCode: analysis.code,
               bakim50H: formData.bakim50H,
@@ -989,13 +1584,17 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
           ? formatGovdeHour(logEntry.govdeUcusSaati, selectedAircraft.tip) 
           : (selectedAircraft.govdeUcusSaati ? formatGovdeHour(selectedAircraft.govdeUcusSaati, selectedAircraft.tip) : '');
 
+        const parsedBakim = parseExistingBakimTuru(logEntry?.durumAyrintisi, logEntry?.bakimTuru, selectedAircraft.tip);
+        setSelectedBakimTurleri(parsedBakim.selected);
+        setDigerBakimTuruText(parsedBakim.digerText);
+
         setFormData(prev => ({
           ...prev,
           govdeUcusSaati: hours,
           faydaliSaat: logEntry?.faydaliSaat ? String(logEntry.faydaliSaat).replace('.', ',') : '',
           konum: logEntry?.konum || '',
           durum: logEntry?.durum || '',
-          durumAyrintisi: logEntry?.durumAyrintisi || '',
+          durumAyrintisi: parsedBakim.durumAyrintisiValue,
           aciklama: logEntry?.aciklama || ''
         }));
         
@@ -1015,6 +1614,10 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
       } else {
         // Bugün veya gelecek tarih ise mevcut uçak verilerini getir
         const hours = selectedAircraft.govdeUcusSaati ? formatGovdeHour(selectedAircraft.govdeUcusSaati, selectedAircraft.tip) : '';
+        const parsedBakim = parseExistingBakimTuru(selectedAircraft.durumAyrintisi, (selectedAircraft as any).bakimTuru, selectedAircraft.tip);
+        setSelectedBakimTurleri(parsedBakim.selected);
+        setDigerBakimTuruText(parsedBakim.digerText);
+
         setFormData(prev => ({
           ...prev,
           govdeUcusSaati: hours,
@@ -1029,7 +1632,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
           landings: selectedAircraft.landings || '',
           konum: selectedAircraft.konum || '',
           durum: selectedAircraft.durum || '',
-          durumAyrintisi: selectedAircraft.durumAyrintisi || '',
+          durumAyrintisi: parsedBakim.durumAyrintisiValue,
           aciklama: selectedAircraft.aciklama || '',
           intraDayStartTime: selectedAircraft.durumBaslangic && selectedAircraft.durumBaslangic !== '-' ? selectedAircraft.durumBaslangic : '',
           intraDayEndTime: selectedAircraft.durumBitis && selectedAircraft.durumBitis !== '-' ? selectedAircraft.durumBitis : '',
@@ -1161,7 +1764,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                 <div>
                   <div className="flex justify-between items-center mb-4">
                     <label className="block text-emerald-500/60 font-black text-[10px] uppercase tracking-[0.4em]">{selectedType} HAVA ARACI SEÇİMİ</label>
-                    <button onClick={() => { setIsAuth(false); setSelectedType(null); setSelectedKuyruk(''); }} className="text-xs font-black text-white/40 hover:text-white uppercase tracking-widest">TİP DEĞİŞTİR</button>
+                    <button onClick={() => { setIsAuth(false); setSelectedType(null); setSelectedKuyruk(''); setSelectedBakimTurleri([]); setDigerBakimTuruText(''); }} className="text-xs font-black text-white/40 hover:text-white uppercase tracking-widest">TİP DEĞİŞTİR</button>
                   </div>
                     <select 
                       value={selectedKuyruk}
@@ -1171,6 +1774,8 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                         setDailyDataSavedForAt802(false);
                         setBakimTakipData(null);
                         setBakimTakipInputs({});
+                        setSelectedBakimTurleri([]);
+                        setDigerBakimTuruText('');
                         setAt802Step(1);
                       }}
                       className="w-full bg-black/40 border-2 border-white/10 rounded-2xl px-4 md:px-6 py-4 text-white font-bold focus:border-emerald-500 outline-none transition-all appearance-none"
@@ -1283,6 +1888,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                               <option value="KABUL MUAYENESİ">KABUL MUAYENESİ</option>
                               <option value="ARIZA">ARIZA</option>
                               <option value="PARÇA BEKLER">PARÇA BEKLER</option>
+                              <option value="ÖZEL ALET BEKLER">ÖZEL ALET BEKLER</option>
                               <option value="KAZA KIRIM">KAZA KIRIM</option>
                               <option value="OLMADIĞI GÜNLER">OLMADIĞI GÜNLER</option>
                               <option value="TECRÜBE BEKLER">TECRÜBE BEKLER</option>
@@ -1290,6 +1896,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                               <option value="KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)">KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)</option>
                             </select>
                           </div>
+                          {formData.durumAyrintisi === 'BAKIM' && renderBakimTuruSelector(selectedAircraft?.tip)}
                         </>
                       )}
                       {(formData.durum === Status.FAAL || formData.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ) && (
@@ -1382,6 +1989,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                               <option value="KABUL MUAYENESİ">KABUL MUAYENESİ</option>
                               <option value="ARIZA">ARIZA</option>
                               <option value="PARÇA BEKLER">PARÇA BEKLER</option>
+                              <option value="ÖZEL ALET BEKLER">ÖZEL ALET BEKLER</option>
                               <option value="KAZA KIRIM">KAZA KIRIM</option>
                               <option value="OLMADIĞI GÜNLER">OLMADIĞI GÜNLER</option>
                               <option value="TECRÜBE BEKLER">TECRÜBE BEKLER</option>
@@ -1389,6 +1997,7 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                               <option value="KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)">KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)</option>
                             </select>
                           </div>
+                          {formData.durumAyrintisi === 'BAKIM' && renderBakimTuruSelector(selectedAircraft?.tip)}
                         </>
                       )}
                       {(formData.durum === Status.FAAL || formData.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ) && (
@@ -1483,15 +2092,18 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                               <option value="KABUL MUAYENESİ">KABUL MUAYENESİ</option>
                               <option value="ARIZA">ARIZA</option>
                               <option value="PARÇA BEKLER">PARÇA BEKLER</option>
+                              <option value="ÖZEL ALET BEKLER">ÖZEL ALET BEKLER</option>
                               <option value="KAZA KIRIM">KAZA KIRIM</option>
                               <option value="OLMADIĞI GÜNLER">OLMADIĞI GÜNLER</option>
                               <option value="TECRÜBE BEKLER">TECRÜBE BEKLER</option>
+                              <option value="TEKNİK BÜLTEN UYGULAMASI">TEKNİK BÜLTEN UYGULAMASI</option>
                               <option value="KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)">KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)</option>
-                              {formData.durumAyrintisi && !["BAKIM","BAKIM BEKLER","KABUL MUAYENESİ","ARIZA","PARÇA BEKLER","KAZA KIRIM","OLMADIĞI GÜNLER","TECRÜBE BEKLER","KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)","-",""].includes(formData.durumAyrintisi) && (
+                              {formData.durumAyrintisi && !["BAKIM","BAKIM BEKLER","KABUL MUAYENESİ","ARIZA","PARÇA BEKLER","ÖZEL ALET BEKLER","KAZA KIRIM","OLMADIĞI GÜNLER","TECRÜBE BEKLER","TEKNİK BÜLTEN UYGULAMASI","KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)","-",""].includes(formData.durumAyrintisi) && (
                                 <option value={formData.durumAyrintisi}>{formData.durumAyrintisi}</option>
                               )}
                             </select>
                           </div>
+                          {formData.durumAyrintisi === 'BAKIM' && renderBakimTuruSelector(selectedAircraft?.tip)}
                         </>
                       )}
                       {(formData.durum === Status.FAAL || formData.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ) && (
@@ -1681,15 +2293,18 @@ const DataUpdateForm: React.FC<DataUpdateFormProps> = ({ fleet, envanterLog, onB
                                   <option value="KABUL MUAYENESİ">KABUL MUAYENESİ</option>
                                   <option value="ARIZA">ARIZA</option>
                                   <option value="PARÇA BEKLER">PARÇA BEKLER</option>
+                                  <option value="ÖZEL ALET BEKLER">ÖZEL ALET BEKLER</option>
                                   <option value="KAZA KIRIM">KAZA KIRIM</option>
                                   <option value="OLMADIĞI GÜNLER">OLMADIĞI GÜNLER</option>
                                   <option value="TECRÜBE BEKLER">TECRÜBE BEKLER</option>
+                                  <option value="TEKNİK BÜLTEN UYGULAMASI">TEKNİK BÜLTEN UYGULAMASI</option>
                                   <option value="KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)">KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)</option>
-                                  {formData.durumAyrintisi && !["BAKIM","BAKIM BEKLER","KABUL MUAYENESİ","ARIZA","PARÇA BEKLER","KAZA KIRIM","OLMADIĞI GÜNLER","TECRÜBE BEKLER","KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)","-",""].includes(formData.durumAyrintisi) && (
+                                  {formData.durumAyrintisi && !["BAKIM","BAKIM BEKLER","KABUL MUAYENESİ","ARIZA","PARÇA BEKLER","ÖZEL ALET BEKLER","KAZA KIRIM","OLMADIĞI GÜNLER","TECRÜBE BEKLER","TEKNİK BÜLTEN UYGULAMASI","KARMA GÜN (HEM FAAL HEM GAYRİ FAAL)","-",""].includes(formData.durumAyrintisi) && (
                                     <option value={formData.durumAyrintisi}>{formData.durumAyrintisi}</option>
                                   )}
                                 </select>
                               </div>
+                              {formData.durumAyrintisi === 'BAKIM' && renderBakimTuruSelector(selectedAircraft?.tip)}
                             </>
                           )}
                           {(formData.durum === Status.FAAL || formData.durum === Status.FAAL_FIREBOSS_GOREVI_YAPAMAZ) && (
