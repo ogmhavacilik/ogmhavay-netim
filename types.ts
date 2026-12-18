@@ -32,6 +32,7 @@ export interface Aircraft {
   durum: Status;
   durumTipi: StatusType;
   durumAyrintisi: string;
+  bakimTuru?: string;
   konum: string;
   faydaliSaat: number | null;
   govdeUcusSaati?: string;
@@ -109,6 +110,7 @@ export interface AircraftActivity {
   intraDayDurations?: { [dateStr: string]: number };
   intraDayEvents?: { [dateStr: string]: LogEvent[] };
   intraDayStartStatuses?: { [dateStrKey: string]: string };
+  dailyBakimTurleri?: { [dateStr: string]: string };
 }
 
 export interface SheetMapping {

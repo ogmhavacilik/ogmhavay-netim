@@ -609,7 +609,7 @@ function doPost(e) {
             durum: String(eRow[7] || "").trim(),
             durumAyrintisi: String(eRow[8] || "").trim(),
             aciklama: String(eRow[9] || "").trim(),
-            bakimTuru: String(eRow[10] || "").trim(),
+            bakimTuru: String(eRow[11] || "").trim(),
           });
         }
       }
@@ -1272,9 +1272,9 @@ function doPost(e) {
       var logSheet = findSheet(ss, "Envanter Log");
       if (!logSheet) {
         logSheet = ss.insertSheet("Envanter Log");
-        logSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"]);
-      } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
-        logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
+        logSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "", "Bakım Türü"]);
+      } else if (!String(logSheet.getRange(1, 12).getValue() || "").trim()) {
+        logSheet.getRange(1, 12).setValue("Bakım Türü").setFontWeight("bold");
       }
 
       var reqBakimTuru = params.bakimTuru !== undefined && params.bakimTuru !== null ? String(params.bakimTuru).trim() : "";
@@ -1322,7 +1322,7 @@ function doPost(e) {
         if (params.durumAyrintisi !== undefined) logSheet.getRange(foundRowIndex, 9).setValue(params.durumAyrintisi);
         if (params.aciklama !== undefined) logSheet.getRange(foundRowIndex, 10).setValue(params.aciklama ? "'" + String(params.aciklama) : "");
         if (params.bakimTuru !== undefined || reqBakimTuru) {
-          logSheet.getRange(foundRowIndex, 11).setValue(reqBakimTuru);
+          logSheet.getRange(foundRowIndex, 12).setValue(reqBakimTuru);
         }
       } else {
         var id = date + "_" + kuyrukNo;
@@ -1338,6 +1338,7 @@ function doPost(e) {
           params.durum !== undefined ? params.durum : "FAAL",
           params.durumAyrintisi !== undefined ? params.durumAyrintisi : "-",
           params.aciklama !== undefined ? (params.aciklama ? "'" + String(params.aciklama) : "") : "GERİYE DÖNÜK GİRİŞ",
+          "",
           reqBakimTuru
         ]);
         foundRowIndex = logSheet.getLastRow();
@@ -1577,10 +1578,10 @@ function doPost(e) {
         logSheet = ss.insertSheet("Envanter Log");
         logSheet.appendRow([
           "ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", 
-          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"
+          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "", "Bakım Türü"
         ]);
-      } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
-        logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
+      } else if (!String(logSheet.getRange(1, 12).getValue() || "").trim()) {
+        logSheet.getRange(1, 12).setValue("Bakım Türü").setFontWeight("bold");
       }
 
       var faalLogSheet = findSheet(ss, "Faaliyet Log");
@@ -1705,7 +1706,7 @@ function doPost(e) {
 
         if (!logEntry) {
           var targetRow = nextLogFullRow;
-          logSheet.getRange(targetRow, 1, 1, 11).setValues([[
+          logSheet.getRange(targetRow, 1, 1, 12).setValues([[
             logId, 
             dateStr, 
             kuyrukNo, 
@@ -1716,6 +1717,7 @@ function doPost(e) {
             data.durum,
             data.durumAyrintisi,
             data.aciklama ? "'" + String(data.aciklama) : "",
+            "",
             newBakimTuru
           ]]);
           
@@ -1727,7 +1729,7 @@ function doPost(e) {
             data: [
               logId, dateStr, kuyrukNo, data.tip, 
               newGovdeRaw, faydaliVal, data.konum, data.durum, 
-              data.durumAyrintisi, data.aciklama, newBakimTuru
+              data.durumAyrintisi, data.aciklama, "", newBakimTuru
             ] 
           };
           nextLogFullRow++;
@@ -1749,7 +1751,11 @@ function doPost(e) {
           if (oldAciklama.indexOf("'") === 0) oldAciklama = oldAciklama.substring(1);
           var newAciklama = String(data.aciklama || "").trim();
 
-          var oldBakimTuru = String(oldRow[10] || "").trim();
+          var oldBakimTuru = String(oldRow[11] || "").trim();
+          var finalBakimTuru = newBakimTuru;
+          if (!finalBakimTuru && oldBakimTuru && newAyrinti === "BAKIM") {
+            finalBakimTuru = oldBakimTuru;
+          }
           
           var oldGovdeRaw = oldRow[4];
           var oldGovde = formatToHHMM(oldGovdeRaw, data.tip);
@@ -1764,17 +1770,17 @@ function doPost(e) {
           // Check if significant changes exist
           if (Math.abs(oldFaydali - finalFaydaliToUpdate) > 0.01 || oldKonum !== newKonum || 
               oldDurum !== newDurum || oldAyrinti !== newAyrinti || 
-              oldAciklama !== newAciklama || oldBakimTuru !== newBakimTuru ||
+              oldAciklama !== newAciklama || oldBakimTuru !== finalBakimTuru ||
               oldGovde !== formatToHHMM(finalGovdeToUpdate, data.tip)) {
             
-            logSheet.getRange(logEntry.row, 6, 1, 6).setValues([[
+            logSheet.getRange(logEntry.row, 6, 1, 5).setValues([[
               finalFaydaliToUpdate,
               data.konum,
               data.durum,
               data.durumAyrintisi,
-              data.aciklama ? "'" + String(data.aciklama) : "",
-              newBakimTuru
+              data.aciklama ? "'" + String(data.aciklama) : ""
             ]]);
+            logSheet.getRange(logEntry.row, 12).setValue(finalBakimTuru);
             logSheet.getRange(logEntry.row, 6).setNumberFormat("0.0#");
             setLogTimeValue(logSheet, logEntry.row, 5, finalGovdeToUpdate, data.tip);
             
@@ -1785,7 +1791,7 @@ function doPost(e) {
             logEntry.data[7] = data.durum;
             logEntry.data[8] = data.durumAyrintisi;
             logEntry.data[9] = data.aciklama;
-            logEntry.data[10] = newBakimTuru;
+            logEntry.data[11] = finalBakimTuru;
             updatedCount++;
           }
         }
@@ -1849,10 +1855,10 @@ function doPost(e) {
         logSheet = ss.insertSheet("Envanter Log");
         logSheet.appendRow([
           "ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", 
-          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"
+          "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "", "Bakım Türü"
         ]);
-      } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
-        logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
+      } else if (!String(logSheet.getRange(1, 12).getValue() || "").trim()) {
+        logSheet.getRange(1, 12).setValue("Bakım Türü").setFontWeight("bold");
       }
       
       var faydaliVal = data.faydaliSaat;
@@ -1871,7 +1877,7 @@ function doPost(e) {
         if (String(logData[i][0]).trim() === id) {
           logSheet.getRange(i + 1, 1, 1, 4).setValues([[id, dateStr, kuyrukNo, data.tip]]);
           logSheet
-            .getRange(i + 1, 6, 1, 6)
+            .getRange(i + 1, 6, 1, 5)
             .setValues([
               [
                 faydaliVal,
@@ -1879,9 +1885,9 @@ function doPost(e) {
                 data.durum,
                 data.durumAyrintisi,
                 data.aciklama ? "'" + String(data.aciklama) : "",
-                singleBakimTuru,
               ],
             ]);
+          logSheet.getRange(i + 1, 12).setValue(singleBakimTuru);
           setLogTimeValue(logSheet, i + 1, 5, data.govdeUcusSaati, data.tip);
           logSheet.getRange(i + 1, 6).setNumberFormat("0.0#");
           logSheet.getRange(i + 1, 10).setNumberFormat("@");
@@ -1901,6 +1907,7 @@ function doPost(e) {
           data.durum,
           data.durumAyrintisi,
           data.aciklama ? "'" + String(data.aciklama) : "",
+          "",
           singleBakimTuru,
         ]);
         var lastRowIdx = logSheet.getLastRow();
@@ -3265,10 +3272,11 @@ function performDailyMidnightLogging() {
       "Durum",
       "Durum Ayrıntısı",
       "Açıklama",
+      "",
       "Bakım Türü",
     ]);
-  } else if (!String(logSheet.getRange(1, 11).getValue() || "").trim()) {
-    logSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold");
+  } else if (!String(logSheet.getRange(1, 12).getValue() || "").trim()) {
+    logSheet.getRange(1, 12).setValue("Bakım Türü").setFontWeight("bold");
   }
 
   var faalLogSheet = findSheet(ss, "Faaliyet Log");
@@ -3293,7 +3301,7 @@ function performDailyMidnightLogging() {
 
   // Cache full data for de-duplication and change detection
   var lastRowLog = logSheet.getLastRow();
-  var logFullData = lastRowLog > 1 ? logSheet.getRange(1, 1, lastRowLog, 11).getValues() : [];
+  var logFullData = lastRowLog > 1 ? logSheet.getRange(1, 1, lastRowLog, 12).getValues() : [];
   var logMap = {};
   logFullData.forEach(function(row, idx) {
     logMap[String(row[0]).trim()] = { row: idx + 1, data: row };
@@ -3330,6 +3338,7 @@ function performDailyMidnightLogging() {
       item.durum,
       item.durumAyrintisi,
       item.aciklama ? "'" + String(item.aciklama) : "",
+      "",
       itemBakimTuru,
     ];
 
@@ -3345,11 +3354,18 @@ function performDailyMidnightLogging() {
       var entry = logMap[id];
       var targetRow = entry.row;
       var existingData = entry.data;
+      var existingBakimTuru = String(existingData[11] || "").trim();
+      var itemAyrUpper = String(item.durumAyrintisi || "").trim().toUpperCase();
+      var finalMidnightBakimTuru = itemBakimTuru;
+      if (!finalMidnightBakimTuru && existingBakimTuru && itemAyrUpper === "BAKIM") {
+        finalMidnightBakimTuru = existingBakimTuru;
+      }
+      newLogValues[11] = finalMidnightBakimTuru;
 
       var hasChanged = false;
       // Check for changes (Tip to Bakım Türü)
-      for (var i = 3; i < 11; i++) { 
-         if (i === 4) continue; // Govde handled separately
+      for (var i = 3; i < 12; i++) { 
+         if (i === 4 || i === 10) continue; // Govde handled separately, Col K left untouched
          var existingVal = String(existingData[i] || "");
          var newVal = String(newLogValues[i] || "");
          if (i === 9 && newVal.indexOf("'") === 0) newVal = newVal.substring(1);
@@ -3366,14 +3382,14 @@ function performDailyMidnightLogging() {
 
       if (hasChanged) {
         logSheet.getRange(targetRow, 1, 1, 4).setValues([[id, dateStr, item.kuyrukNo, item.tip]]);
-        logSheet.getRange(targetRow, 6, 1, 6).setValues([[
+        logSheet.getRange(targetRow, 6, 1, 5).setValues([[
           faydaliVal,
           item.konum,
           item.durum,
           item.durumAyrintisi,
-          item.aciklama ? "'" + String(item.aciklama) : "",
-          itemBakimTuru
+          item.aciklama ? "'" + String(item.aciklama) : ""
         ]]);
+        logSheet.getRange(targetRow, 12).setValue(finalMidnightBakimTuru);
         setLogTimeValue(logSheet, targetRow, 5, item.govdeUcusSaati, item.tip);
         logSheet.getRange(targetRow, 6).setNumberFormat("0.0#");
         logSheet.getRange(targetRow, 10).setNumberFormat("@");

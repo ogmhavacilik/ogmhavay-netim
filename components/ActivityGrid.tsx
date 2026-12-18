@@ -183,6 +183,7 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     dateFormatted: string;
     status: string;
     statusMeta: { label: string; bg: string; fg: string; border: string };
+    bakimTuru?: string;
     descriptions: string[];
     events: { hour: number; exactMins: number; type: string; status: string; desc: string }[];
     isKarma: boolean;
@@ -286,6 +287,18 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
     }
 
     const tailKey = String(act.kuyrukNo || '').trim().toUpperCase();
+    const todayKey = `${currentTime.getFullYear()}-${String(currentTime.getMonth() + 1).padStart(2, '0')}-${String(currentTime.getDate()).padStart(2, '0')}`;
+    const fleetMatch = fleet.find(f => String(f.kuyrukNo || '').trim().toUpperCase() === tailKey);
+    const rawDayBakimTuru =
+      act.dailyBakimTurleri?.[dateStrKey] ||
+      (dateStrKey === todayKey ? (fleetMatch?.bakimTuru || '') : '') ||
+      '';
+    const effectiveStatusCode = isKarma ? 'K' : status;
+    const tooltipBakimTuru =
+      rawDayBakimTuru && ['B', 'BB', 'KM', 'TBU', 'K'].includes(effectiveStatusCode)
+        ? rawDayBakimTuru
+        : undefined;
+
     const tailAnalyses = plannedAnalysisByTail.get(tailKey) || [];
     const matchedAnalysis = showPlannedMaintenance
       ? (
@@ -300,8 +313,9 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
       tip: act.tip,
       cagriKodu: act.cagriKodu,
       dateFormatted,
-      status: isKarma ? 'K' : status,
+      status: effectiveStatusCode,
       statusMeta: meta,
+      bakimTuru: tooltipBakimTuru,
       descriptions: descs,
       events,
       isKarma,
@@ -1736,6 +1750,16 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                     <p className="text-2xl font-black text-emerald-900">
                       {selectedDayView.date.toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' })}
                     </p>
+                    {(() => {
+                      const dKey = `${selectedDayView.date.getFullYear()}-${String(selectedDayView.date.getMonth() + 1).padStart(2, '0')}-${String(selectedDayView.date.getDate()).padStart(2, '0')}`;
+                      const bt = selectedDayView.activity.dailyBakimTurleri?.[dKey];
+                      if (!bt) return null;
+                      return (
+                        <p className="text-xs font-black text-amber-800 bg-amber-100 border border-amber-300 rounded-lg px-2.5 py-1 mt-1 inline-block">
+                          BAKIM ({bt})
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
                 <div className="text-right flex flex-col items-end">
@@ -2074,10 +2098,10 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
             </div>
 
             {/* Durum Etiketi */}
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">DURUM:</span>
               <span 
-                className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase shadow-sm border"
+                className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase shadow-sm border shrink-0"
                 style={{ 
                   backgroundColor: tooltip.statusMeta.bg, 
                   color: tooltip.statusMeta.fg,
@@ -2086,6 +2110,11 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
               >
                 {tooltip.statusMeta.label}
               </span>
+              {tooltip.bakimTuru && (
+                <span className="px-2 py-1 rounded-lg text-[10px] font-black uppercase bg-amber-400/20 text-amber-200 border border-amber-400/40 leading-tight">
+                  ({tooltip.bakimTuru})
+                </span>
+              )}
             </div>
 
             {/* Planlı Bakım & Sapma Bilgisi */}
@@ -2156,14 +2185,21 @@ const ActivityGrid: React.FC<ActivityGridProps> = ({ activities, fleet = [], pla
                     const evMeta = getStatusMeta(ev.status);
                     return (
                       <div key={idx} className="bg-white/5 rounded-lg p-1.5 text-[11px] flex flex-col gap-0.5 border border-white/5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="font-mono font-bold text-amber-300 text-[11px]">{timeStr}</span>
-                          <span 
-                            className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase"
-                            style={{ backgroundColor: evMeta.bg, color: evMeta.fg }}
-                          >
-                            {evMeta.label}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 justify-end">
+                            <span 
+                              className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase"
+                              style={{ backgroundColor: evMeta.bg, color: evMeta.fg }}
+                            >
+                              {evMeta.label}
+                            </span>
+                            {tooltip.bakimTuru && ['B', 'BB', 'KM', 'TBU'].includes(ev.status) && (
+                              <span className="text-[9px] font-black text-amber-200 uppercase">
+                                ({tooltip.bakimTuru})
+                              </span>
+                            )}
+                          </div>
                         </div>
                         {ev.desc && <div className="text-gray-300 text-[10px] italic mt-0.5">{ev.desc}</div>}
                       </div>

@@ -194,7 +194,12 @@ export const generateFleetExcelHtml = (fleet: Aircraft[], dateStr: string) => {
 
     const isFaal = isFirebossGoreviYapamaz || (dUpper.includes("FAAL") && !dUpper.includes("GAYRİ") && !dUpper.includes("GAYRI"));
     const durumText = aircraft.durum ? String(aircraft.durum).toUpperCase() : '';
-    const alertText = aircraft.durumAyrintisi && aircraft.durumAyrintisi !== '-' ? String(aircraft.durumAyrintisi).toUpperCase() : '';
+    const rawAyrUpper = aircraft.durumAyrintisi && aircraft.durumAyrintisi !== '-' ? String(aircraft.durumAyrintisi).trim().toUpperCase() : '';
+    const cleanAyrUpper = /^BAKIM\s*\((.+)\)$/i.test(rawAyrUpper) ? 'BAKIM' : rawAyrUpper;
+    const explicitBakimTuru = String(aircraft.bakimTuru || '').trim().toUpperCase();
+    const alertText = (cleanAyrUpper === 'BAKIM' && explicitBakimTuru)
+      ? `BAKIM (${explicitBakimTuru})`
+      : rawAyrUpper;
     
     let durumTdHtml = '';
     if (isFirebossGoreviYapamaz) {

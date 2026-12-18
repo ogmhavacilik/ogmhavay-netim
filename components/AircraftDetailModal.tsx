@@ -6,6 +6,7 @@ import MaintenanceHistoryModal from './MaintenanceHistoryModal';
 import { fetchOPLData, fetchAircraftSpecificData, formatToHHMM } from '../services/sheetService';
 import { cleanDescription } from '../services/cleanUtils';
 import { getAircraftCrew, addYoklamaListener, syncYoklamaData, isYoklamaSyncInProgress, hasLiveYoklamaSynced } from '../services/yoklamaService';
+import { isBakimStatusValue, parseBakimTuruItems, resolveLatestBakimTuruFromEnvanterLog, stripBakimParenthetical } from '../services/bakimTuruUtils';
 import { Users, Wrench, MapPin, RefreshCw, Sparkles, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface AircraftDetailModalProps {
@@ -27,6 +28,7 @@ const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({ aircraft, act
   const [crew, setCrew] = useState(() => getAircraftCrew(aircraft));
   const [isCrewSyncing, setIsCrewSyncing] = useState(() => isYoklamaSyncInProgress() || !hasLiveYoklamaSynced());
   const [isCrewExpanded, setIsCrewExpanded] = useState(false);
+  const [isBakimDetailExpanded, setIsBakimDetailExpanded] = useState(false);
 
   useEffect(() => {
     setCrew(getAircraftCrew(aircraft));
@@ -724,7 +726,8 @@ const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({ aircraft, act
           );
         }
         if (aircraft.durum === Status.GAYRI_FAAL || dStr.includes('GAYRI FAAL') || dStr.includes('GAYRİ FAAL')) {
-          return <span className="text-red-600 font-black">GAYRI FAAL {aircraft.durumAyrintisi && aircraft.durumAyrintisi !== '-' ? `(${aircraft.durumAyrintisi})` : ''}</span>;
+          const cleanAyr = stripBakimParenthetical(aircraft.durumAyrintisi);
+          return <span className="text-red-600 font-black">GAYRI FAAL {cleanAyr ? `(${cleanAyr})` : ''}</span>;
         }
         if (aircraft.durum === Status.FAAL || dStr === 'FAAL') {
           return <span className="text-green-600 font-black">FAAL</span>;
@@ -738,6 +741,56 @@ const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({ aircraft, act
                        <span className="mr-2 opacity-50">BAŞLANGIÇ:</span>
                        <span className="text-gray-700">{aircraft.durumBaslangic ? aircraft.durumBaslangic.split('-').reverse().join('.') : '-'}</span>
                     </div>
+
+                    {(() => {
+                      if (!isBakimStatusValue(aircraft.durumAyrintisi)) return null;
+                      const resolvedRaw = resolveLatestBakimTuruFromEnvanterLog(
+                        envanterLog,
+                        aircraft.kuyrukNo,
+                        undefined,
+                        aircraft.bakimTuru,
+                        aircraft.durumAyrintisi
+                      );
+                      const bakimItems = parseBakimTuruItems(resolvedRaw, aircraft.tip);
+                      if (bakimItems.length === 0) return null;
+
+                      return (
+                        <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 shadow-sm">
+                          <button
+                            type="button"
+                            onClick={() => setIsBakimDetailExpanded(prev => !prev)}
+                            className="w-full flex items-center justify-between gap-3 text-left"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider">
+                                BAKIM DETAYI GÖR
+                              </span>
+                              <span className="text-[11px] font-black text-amber-900 uppercase tracking-wider">
+                                {bakimItems.length} KALEM
+                              </span>
+                            </div>
+                            {isBakimDetailExpanded ? (
+                              <ChevronUp className="w-4 h-4 text-amber-800 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-amber-800 shrink-0" />
+                            )}
+                          </button>
+
+                          {isBakimDetailExpanded && (
+                            <ul className="mt-3 pt-3 border-t border-amber-200/80 space-y-1.5">
+                              {bakimItems.map((item, idx) => (
+                                <li key={`${item}-${idx}`} className="flex items-start gap-2 text-[11px] font-bold text-amber-950 bg-white/80 border border-amber-200/60 rounded-xl px-3 py-2">
+                                  <span className="w-5 h-5 rounded-md bg-amber-100 text-amber-900 font-black text-[10px] flex items-center justify-center shrink-0">
+                                    {idx + 1}
+                                  </span>
+                                  <span className="leading-snug">{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {isLoadingOPL ? (
                       <div className="bg-gray-50 border border-gray-100 rounded-2xl p-4 animate-pulse">

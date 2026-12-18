@@ -494,7 +494,7 @@ function doPost(e) {
             durum: String(eRow[7] || "").trim(),
             durumAyrintisi: String(eRow[8] || "").trim(),
             aciklama: String(eRow[9] || "").trim(),
-            bakimTuru: String(eRow[10] || "").trim(),
+            bakimTuru: String(eRow[11] || "").trim(),
           });
         }
       }
@@ -2153,10 +2153,10 @@ function saveLogsToSheets(ss, fleetData, customDateStr) {
   var envLogSheet = findSheet(ss, "Envanter Log");
   if (!envLogSheet) {
     envLogSheet = ss.insertSheet("Envanter Log");
-    envLogSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "Bakım Türü"]);
-    envLogSheet.getRange("A1:K1").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
-  } else if (!String(envLogSheet.getRange(1, 11).getValue() || "").trim()) {
-    envLogSheet.getRange(1, 11).setValue("Bakım Türü").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
+    envLogSheet.appendRow(["ID", "Tarih", "Kuyruk No", "Tip", "Gövde Uçuş Saati", "Faydalı Saat", "Konum", "Durum", "Durum Ayrıntısı", "Açıklama", "", "Bakım Türü"]);
+    envLogSheet.getRange("A1:L1").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
+  } else if (!String(envLogSheet.getRange(1, 12).getValue() || "").trim()) {
+    envLogSheet.getRange(1, 12).setValue("Bakım Türü").setFontWeight("bold").setBackground("#cfe2f3").setBorder(true, true, true, true, true, true);
   }
 
   var faalLogSheet = findSheet(ss, "Faaliyet Log");
@@ -2218,17 +2218,18 @@ function saveLogsToSheets(ss, fleetData, customDateStr) {
     }
 
     if (!envEntry) {
-      envLogSheet.getRange(nextEnvRow, 1, 1, 11).setValues([[
+      envLogSheet.getRange(nextEnvRow, 1, 1, 12).setValues([[
         logId, tarihStr, kNo, aircraft.tip || "", "", 
         faydaliVal, aircraft.konum || "", aircraft.durum || "", 
         aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : "",
+        "",
         newBakimTuru
       ]]);
       setLogTimeValueGS(envLogSheet, nextEnvRow, 5, aircraft.govdeUcusSaati, aircraft.tip);
       envLogSheet.getRange(nextEnvRow, 6).setNumberFormat("0.0#");
       
       // Update map to avoid duplicates if same tail processed twice (unlikely but safe)
-      envIdMap[logId] = { row: nextEnvRow, data: [logId, tarihStr, kNo, aircraft.tip, aircraft.govdeUcusSaati, faydaliVal, aircraft.konum || "", aircraft.durum || "", aircraft.durumAyrintisi || "", aircraft.aciklama, newBakimTuru] };
+      envIdMap[logId] = { row: nextEnvRow, data: [logId, tarihStr, kNo, aircraft.tip, aircraft.govdeUcusSaati, faydaliVal, aircraft.konum || "", aircraft.durum || "", aircraft.durumAyrintisi || "", aircraft.aciklama, "", newBakimTuru] };
       nextEnvRow++;
     } else {
       // Surgical Update - Only if changed
@@ -2242,15 +2243,19 @@ function saveLogsToSheets(ss, fleetData, customDateStr) {
       var newKonum = String(aircraft.konum || "").trim().toUpperCase();
       var oldAciklama = String(oldRow[9] || "").trim();
       var newAciklama = String(aircraft.aciklama || "").trim();
-      var oldBakimTuru = String(oldRow[10] || "").trim();
+      var oldBakimTuru = String(oldRow[11] || "").trim();
+      var finalBakimTuru = newBakimTuru;
+      if (!finalBakimTuru && oldBakimTuru && newAyrinti === "BAKIM") {
+        finalBakimTuru = oldBakimTuru;
+      }
       
-      if (Math.abs(oldFaydali - faydaliVal) > 0.001 || oldDurum !== newDurum || oldAyrinti !== newAyrinti || oldKonum !== newKonum || oldAciklama !== newAciklama || oldBakimTuru !== newBakimTuru) {
+      if (Math.abs(oldFaydali - faydaliVal) > 0.001 || oldDurum !== newDurum || oldAyrinti !== newAyrinti || oldKonum !== newKonum || oldAciklama !== newAciklama || oldBakimTuru !== finalBakimTuru) {
         envLogSheet.getRange(envEntry.row, 1, 1, 4).setValues([[logId, tarihStr, kNo, aircraft.tip || ""]]);
-        envLogSheet.getRange(envEntry.row, 6, 1, 6).setValues([[
+        envLogSheet.getRange(envEntry.row, 6, 1, 5).setValues([[
           faydaliVal, aircraft.konum || "", aircraft.durum || "", 
-          aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : "",
-          newBakimTuru
+          aircraft.durumAyrintisi || "", aircraft.aciklama ? "'" + String(aircraft.aciklama) : ""
         ]]);
+        envLogSheet.getRange(envEntry.row, 12).setValue(finalBakimTuru);
         setLogTimeValueGS(envLogSheet, envEntry.row, 5, aircraft.govdeUcusSaati, aircraft.tip);
         envLogSheet.getRange(envEntry.row, 6).setNumberFormat("0.0#");
       }

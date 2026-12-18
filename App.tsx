@@ -33,6 +33,7 @@ import { X, Download, Activity, Clock, Printer } from 'lucide-react';
 import { printActivityGrid } from './src/services/activityPrintService';
 import { safeStorage } from './services/safeStorage';
 import { syncYoklamaData } from './services/yoklamaService';
+import { isBakimStatusValue, parseBakimTuruItems, resolveLatestBakimTuruFromEnvanterLog, stripBakimParenthetical } from './services/bakimTuruUtils';
 
 const parseTimeToMinutes = (timeStr: string) => {
   if (!timeStr || timeStr === '-' || timeStr === 'undefined') return null;
@@ -111,6 +112,13 @@ const App = () => {
   const [isFetchingHistory, setIsFetchingHistory] = useState(false);
   const [isGovdeSorguOpen, setIsGovdeSorguOpen] = useState(false);
   const [isFetchingActivities, setIsFetchingActivities] = useState(false);
+  const [selectedBakimDetailModal, setSelectedBakimDetailModal] = useState<{
+    kuyrukNo: string;
+    cagriKodu?: string;
+    tip?: string;
+    items: string[];
+    rawText: string;
+  } | null>(null);
 
   // Pilot ve Teknisyen Yoklama Sistemlerini uygulama başlangıcında 1 kez en güncel canlı veriyle yükle
   useEffect(() => {
@@ -452,6 +460,7 @@ const App = () => {
             if (updates.konum !== undefined) updatedAc.konum = updates.konum;
             if (updates.durum !== undefined) updatedAc.durum = updates.durum as Status;
             if (updates.durumAyrintisi !== undefined) updatedAc.durumAyrintisi = updates.durumAyrintisi;
+            if (updates.bakimTuru !== undefined) updatedAc.bakimTuru = updates.bakimTuru;
             if (updates.aciklama !== undefined) updatedAc.aciklama = updates.aciklama;
             if (updates.assignedCode !== undefined) updatedAc.assignedCode = updates.assignedCode as DailyStatusCode;
             
@@ -536,6 +545,28 @@ const App = () => {
 
       return updatedLogs;
     });
+
+    if (updates.bakimTuru !== undefined || (!isPastDate && updates.assignedCode !== undefined)) {
+      setActivities(prevActivities => prevActivities.map(act => {
+        if (String(act.kuyrukNo || '').trim().toUpperCase() !== searchKNoClean) return act;
+        const nextDailyBakim = { ...(act.dailyBakimTurleri || {}) };
+        if (updates.bakimTuru !== undefined) {
+          if (updates.bakimTuru.trim()) {
+            nextDailyBakim[islemTarihi] = updates.bakimTuru.trim();
+          } else {
+            delete nextDailyBakim[islemTarihi];
+          }
+        }
+        const nextDailyStatuses = (!isPastDate && updates.assignedCode)
+          ? { ...(act.dailyStatuses || {}), [islemTarihi]: updates.assignedCode as DailyStatusCode }
+          : act.dailyStatuses;
+        return {
+          ...act,
+          dailyStatuses: nextDailyStatuses,
+          dailyBakimTurleri: nextDailyBakim
+        };
+      }));
+    }
   }, [fleet]);
 
   const [authenticatedTypes, setAuthenticatedTypes] = useState<string[]>([]);
@@ -798,7 +829,22 @@ const App = () => {
     const fileNameDate = dateStr.replace(/\./g, '-');
     const fileName = isHistorical ? `Envanter_Rapor_${fileNameDate}.xls` : 'ENVANTER HAVA ARAÇLARI GÜNLÜK DURUM RAPORU.xls';
     
-    const html = generateFleetExcelHtml(filteredFleet, dateStr);
+    const now = new Date();
+    const todayStrForExcel = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const activeDateCutoff = isHistorical ? filterDate : todayStrForExcel;
+    const enrichedFleetForExcel = filteredFleet.map(a => {
+      if (!isBakimStatusValue(a.durumAyrintisi)) return a;
+      const resolvedBakim = resolveLatestBakimTuruFromEnvanterLog(
+        envanterLog,
+        a.kuyrukNo,
+        activeDateCutoff,
+        a.bakimTuru,
+        a.durumAyrintisi
+      );
+      return resolvedBakim ? { ...a, bakimTuru: resolvedBakim } : a;
+    });
+
+    const html = generateFleetExcelHtml(enrichedFleetForExcel, dateStr);
 
     const url = 'data:application/vnd.ms-excel;base64,' + btoa(unescape(encodeURIComponent(html)));
     const link = document.createElement('a');
@@ -924,8 +970,15 @@ const App = () => {
           delete mergeData.govdeUcusSaati;
           delete mergeData.govdeUcusSaatiRaw;
         }
+        const existingItem = updatedFleet[existingIdx];
+        const nextAyrUpper = String(mergeData.durumAyrintisi ?? existingItem.durumAyrintisi ?? '').trim().toUpperCase();
+        if (!mergeData.bakimTuru && existingItem.bakimTuru && nextAyrUpper === 'BAKIM') {
+          mergeData.bakimTuru = existingItem.bakimTuru;
+        } else if (nextAyrUpper !== 'BAKIM' && !mergeData.bakimTuru) {
+          mergeData.bakimTuru = '';
+        }
 
-        updatedFleet[existingIdx] = { ...updatedFleet[existingIdx], ...mergeData } as Aircraft;
+        updatedFleet[existingIdx] = { ...existingItem, ...mergeData } as Aircraft;
       } else {
         // Yeni Ekle - Sadece kuyruk no geçerli görünüyorsa (T-70 junk koruması)
         const isJunkT70 = incoming.tip === 'T-70' && !incomingKNo.includes('OR-') && !incomingKNo.includes('10');
@@ -1126,16 +1179,11 @@ const App = () => {
           }
         }
 
-        const rawAyr = String(logEntry.durumAyrintisi || logEntry['Durum Ayrıntısı'] || '').trim();
         const rawBakimTuru = String(logEntry.bakimTuru || logEntry['Bakım Türü'] || '').trim();
-        const formattedAyr = (rawAyr.toUpperCase() === 'BAKIM' && rawBakimTuru)
-          ? `BAKIM ( ${rawBakimTuru} )`
-          : logEntry.durumAyrintisi;
 
         if (dayNum !== -1 && yearNum > 0) {
           return {
             ...logEntry,
-            ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
             ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
             kuyrukNo: kuyrukNo,
             tarih: `${yearNum}-${String(monthNum + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`
@@ -1143,7 +1191,6 @@ const App = () => {
         }
         return {
           ...logEntry,
-          ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
           ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
           kuyrukNo: kuyrukNo
         };
@@ -1164,6 +1211,7 @@ const App = () => {
           activityMap.set(act.kuyrukNo, {
             ...act,
             dailyStatuses: { ...act.dailyStatuses },
+            dailyBakimTurleri: { ...(act.dailyBakimTurleri || {}) },
             hourlyStatuses: { ...act.hourlyStatuses },
             intraDayCompletions: { ...act.intraDayCompletions },
             intraDayDurations: { ...act.intraDayDurations },
@@ -1281,15 +1329,12 @@ const App = () => {
               
               // De-duplicate normalizedEnvanterLog (use latest record for same date/tail)
               const rawAyr = String(logEntry.durumAyrintisi || logEntry['Durum Ayrıntısı'] || '').trim();
-              const rawBakimTuru = String(logEntry.bakimTuru || logEntry['Bakım Türü'] || '').trim();
-              const formattedAyr = (rawAyr.toUpperCase() === 'BAKIM' && rawBakimTuru)
-                ? `BAKIM ( ${rawBakimTuru} )`
-                : logEntry.durumAyrintisi;
+              const bMatchLegacy = rawAyr.match(/^BAKIM\s*\((.+)\)$/i);
+              const rawBakimTuru = String(logEntry.bakimTuru || logEntry['Bakım Türü'] || (bMatchLegacy ? bMatchLegacy[1] : '') || '').trim();
               const existingIdx = normalizedEnvanterLog.findIndex(e => e.kuyrukNo === kuyrukNo && e.tarih === dateStrKey);
               if (existingIdx !== -1) {
                 normalizedEnvanterLog[existingIdx] = {
                   ...logEntry,
-                  ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
                   ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
                   kuyrukNo: kuyrukNo,
                   tarih: dateStrKey
@@ -1297,7 +1342,6 @@ const App = () => {
               } else {
                 normalizedEnvanterLog.push({
                   ...logEntry,
-                  ...(formattedAyr !== undefined ? { durumAyrintisi: formattedAyr } : {}),
                   ...(rawBakimTuru ? { bakimTuru: rawBakimTuru } : {}),
                   kuyrukNo: kuyrukNo,
                   tarih: dateStrKey
@@ -1326,6 +1370,12 @@ const App = () => {
               let act = activityMap.get(kuyrukNo);
               if (act) {
                 if (!act.dailyStatuses) act.dailyStatuses = {};
+                if (!act.dailyBakimTurleri) act.dailyBakimTurleri = {};
+                if (rawBakimTuru) {
+                  act.dailyBakimTurleri = { ...act.dailyBakimTurleri, [dateStrKey]: rawBakimTuru };
+                } else if (code !== 'B' && code !== 'BB' && code !== 'K') {
+                  delete act.dailyBakimTurleri[dateStrKey];
+                }
                 // Eğer bugün ise, canlı veriden gelen faallik durumunu koru
                 if (dateStrKey === todayStr) {
                   if (analizKodu) {
@@ -1342,6 +1392,7 @@ const App = () => {
                   cagriKodu: getCallSignByTail(kuyrukNo),
                   tip: logEntry.tip || logEntry.Tip || 'Bilinmiyor',
                   dailyStatuses: { [dateStrKey]: code },
+                  dailyBakimTurleri: rawBakimTuru ? { [dateStrKey]: rawBakimTuru } : {},
                   hourlyStatuses: {},
                   intraDayCompletions: {},
                   intraDayDurations: {},
@@ -1723,6 +1774,8 @@ const App = () => {
               sheetId: MAIL_LOG_SHEET_ID,
               fleetData: fetchedFleet.map(a => {
                 const bMatch = String(a.durumAyrintisi || '').match(/^BAKIM\s*\((.+)\)$/i);
+                const existingAc = fleetRef.current.find(f => String(f.kuyrukNo || '').trim().toUpperCase() === String(a.kuyrukNo || '').trim().toUpperCase());
+                const isStillBakim = String(a.durumAyrintisi || '').trim().toUpperCase() === 'BAKIM';
                 return {
                   kuyrukNo: a.kuyrukNo,
                   tip: a.tip || '',
@@ -1731,7 +1784,7 @@ const App = () => {
                   konum: a.konum,
                   durum: a.durum,
                   durumAyrintisi: a.durumAyrintisi,
-                  bakimTuru: bMatch ? bMatch[1].trim() : ((a as any).bakimTuru || ''),
+                  bakimTuru: bMatch ? bMatch[1].trim() : ((a as any).bakimTuru || (isStillBakim ? (existingAc?.bakimTuru || '') : '')),
                   aciklama: a.aciklama,
                   analizKodu: a.assignedCode
                 };
@@ -1925,7 +1978,7 @@ const App = () => {
             durum: 'H2:H10000',
             durumAyrintisi: 'I2:I10000',
             aciklama: 'J2:J10000',
-            bakimTuru: 'K2:K10000'
+            bakimTuru: 'L2:L10000'
           }
         });
         
@@ -1959,16 +2012,14 @@ const App = () => {
           const cfg = SHEET_CONFIGS.find(c => c.aircraftType === rowTip);
           const rawAyr = String(row.durumAyrintisi || '').trim();
           const rawBakimTuru = String(row.bakimTuru || '').trim();
-          const effectiveAyr = (rawAyr.toUpperCase() === 'BAKIM' && rawBakimTuru)
-            ? `BAKIM ( ${rawBakimTuru} )`
-            : rawAyr;
 
           return {
             kuyrukNo: row.kuyrukNo || '',
             cagriKodu: getCallSignByTail(row.kuyrukNo || ''),
             tip: rowTip,
             durum: row.durum || '',
-            durumAyrintisi: effectiveAyr,
+            durumAyrintisi: rawAyr,
+            bakimTuru: rawBakimTuru,
             konum: row.konum || '',
             faydaliSaat: parseSingleCellToHour(row.faydaliSaat, rowTip) || 0,
             aciklama: row.aciklama || '',
@@ -2702,7 +2753,53 @@ const App = () => {
                             );
                           })()}
                         </td>
-                        <td className="border border-black px-3 py-2.5 text-center font-black text-gray-900 uppercase">{a.durumAyrintisi !== '-' ? a.durumAyrintisi : ''}</td>
+                        <td className="border border-black px-3 py-2.5 text-center font-black text-gray-900 uppercase">
+                          {(() => {
+                            const rawAyr = String(a.durumAyrintisi || '').trim();
+                            const displayAyr = stripBakimParenthetical(rawAyr);
+                            const isBakim = isBakimStatusValue(rawAyr);
+                            const now = new Date();
+                            const todayCutoff = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                            const activeCutoff = historicalFleet !== null ? filterDate : todayCutoff;
+                            const resolvedBakimRaw = isBakim
+                              ? resolveLatestBakimTuruFromEnvanterLog(
+                                  envanterLog,
+                                  a.kuyrukNo,
+                                  activeCutoff,
+                                  a.bakimTuru,
+                                  rawAyr
+                                )
+                              : '';
+                            const bakimItems = isBakim ? parseBakimTuruItems(resolvedBakimRaw, a.tip) : [];
+
+                            if (!displayAyr && bakimItems.length === 0) return '';
+
+                            return (
+                              <div className="flex flex-col items-center justify-center gap-1.5">
+                                <span>{displayAyr}</span>
+                                {isBakim && bakimItems.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedBakimDetailModal({
+                                        kuyrukNo: a.kuyrukNo,
+                                        cagriKodu: a.cagriKodu,
+                                        tip: a.tip,
+                                        items: bakimItems,
+                                        rawText: resolvedBakimRaw
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 text-[9px] font-black uppercase tracking-wider shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    <span>BAKIM DETAYI GÖR</span>
+                                    <span className="bg-amber-700 text-white rounded px-1.5 py-0.5 text-[8px] leading-none">{bakimItems.length}</span>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </td>
                         <td className="border border-black px-3 py-2.5 text-center font-black text-[#1a73e8] text-base">{formatToHHMM(a.faydaliSaat, a.tip)}</td>
                         <td className="border border-black px-3 py-2.5 text-center font-black text-[#FF6B00] text-base">{a.govdeUcusSaati || '-'}</td>
                         <td className="border border-black px-4 py-2 text-left text-[11px] leading-tight text-gray-600 italic whitespace-pre-wrap relative">
@@ -2962,6 +3059,74 @@ const App = () => {
                 className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 text-white font-black py-5 rounded-2xl transition-all shadow-xl shadow-emerald-900/40 uppercase tracking-widest text-xs"
               >
                 {isSavingIntraDay ? 'KAYDEDİLİYOR...' : 'FAALİYETİ KAYDET'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedBakimDetailModal && (
+        <div
+          className="fixed inset-0 z-[550] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setSelectedBakimDetailModal(null)}
+        >
+          <div
+            className="bg-[#052e16] w-full max-w-xl rounded-[2rem] border border-amber-500/40 shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-5 bg-black/30 border-b border-emerald-800/40 flex items-start justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+                    BAKIM DETAYI
+                  </span>
+                  {selectedBakimDetailModal.tip && (
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-950 border border-emerald-700/60 text-emerald-300 text-[10px] font-black uppercase tracking-widest">
+                      {selectedBakimDetailModal.tip}
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-white font-black text-xl tracking-tight uppercase mt-2">
+                  {selectedBakimDetailModal.kuyrukNo}
+                  {selectedBakimDetailModal.cagriKodu ? ` • ${selectedBakimDetailModal.cagriKodu}` : ''}
+                </h3>
+                <p className="text-emerald-400/80 text-[11px] font-bold uppercase tracking-wider mt-1">
+                  Envanter Log — Son Bakım Türü Kaydı ({selectedBakimDetailModal.items.length} Kalem)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBakimDetailModal(null)}
+                className="text-emerald-400 hover:text-white transition-colors p-1"
+                aria-label="Kapat"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-2.5">
+              {selectedBakimDetailModal.items.map((item, idx) => (
+                <div
+                  key={`${item}-${idx}`}
+                  className="flex items-start gap-3 px-4 py-3 rounded-xl bg-black/35 border border-amber-500/25 text-white"
+                >
+                  <span className="w-6 h-6 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-300 font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
+                    {idx + 1}
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold leading-snug tracking-wide text-amber-50">
+                    {item}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-6 py-4 bg-black/30 border-t border-emerald-800/40 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedBakimDetailModal(null)}
+                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-widest transition-colors"
+              >
+                KAPAT
               </button>
             </div>
           </div>
